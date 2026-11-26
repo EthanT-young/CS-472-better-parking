@@ -15,7 +15,7 @@ async def create_async_supabase():
         url,
         key,
         options=AsyncClientOptions(
-            schema="parking",
+            schema="parking_new",
         )
     )
     return supabase
@@ -31,7 +31,7 @@ async def subscribe_to_spaces(supabase: AsyncClient):
 
     await (
          channel
-        .on_postgres_changes("UPDATE", schema="parking", table="spaces", callback=handle_record_updated)
+        .on_postgres_changes("UPDATE", schema="parking_new", table="spaces", callback=handle_record_updated)
         .subscribe()
     )
 
@@ -117,40 +117,48 @@ async def upsert_floor(supabase: AsyncClient, floor_id: int | None, lot_id: int,
 
     return floor
 
-async def upsert_space(supabase: AsyncClient, space_id: int | None, floor_id: int, camera_id: int, space_type: str, occupied: bool):
+async def bulk_upsert_spaces(supabase: AsyncClient, spans: dict[int, dict[str, list[tuple[int, int]]]]):
     """
-    Upserts a record into the spaces table on Supabase.
+    Upserts spaces to Supabase in bulk for better performance. Used one lot at a time.
     :param supabase: Asynchronous Supabase client object.
-    :param space_id: ID of the space. If None, a unique ID is automatically chosen on Supabase.
-    :param floor_id: ID of the floor the space is on.
-    :param camera_id: ID of the camera covering the space.
-    :param space_type: Type of the space: 'student' or 'staff'.
-    :param occupied: Boolean of if the space is occupied.
-    :return: JSON object with data of uploaded record.
+    :param spans: A dictionary with floor_ids corresponding to a dictionary with the type of spot and ranges of spot_ids.
+    :return: JSON object with data of uploaded records.
     """
+    # written by claude.
+    # ensures that none of the spot_ids from the spans are duplicates, since they need to be unique
+    all_spans = []
+    for floor_id, categories in spans.items():
+        for category, pairs in categories.items():
+            for start, end in pairs:
+                all_spans.append((start, end, floor_id, category))
+    all_spans.sort()
+    for prev, curr in zip(all_spans, all_spans[1:]):
+        if curr[0] <= prev[1]:
+            raise ValueError(
+                f"Spans overlap: {prev[3]} {prev[0]}-{prev[1]} (floor {prev[2]}) "
+                f"and {curr[3]} {curr[0]}-{curr[1]} (floor {curr[2]})"
+            )
 
-    # the only valid space types are student of staff
-    if space_type not in ("student", "staff"):
-        raise ValueError("space_type must be 'student' or 'staff'")
+    # the loop was written by claude, and the records.append block was written by me.
+    # The loop claude generated initially worked but was difficult to understand, so I had it expand it out.
+    # for each type of spot in every floor_id, expand every span into individual spot_ids
+    # and based on the spot_id and floor_id, add the spot record to the records array
+    records = []
+    for floor_id, categories in spans.items():
+        for category, pairs in categories.items():
+            for start, end in pairs:
+                for n in range(start, end + 1):
+                    records.append({
+                        "space_id": n,
+                        "floor_id": floor_id,
+                        "camera_id": 500,
+                        "space_type": category,
+                        "occupied": random.choice([True, False]),
+                    })
 
-    # In order to sync the records with what the front-end displays...
-    # Cottage Grove Parking Garage: space_id 1-300 is floor_id 11, 301-600 is floor_id 12,...
-    # Tropicana Parking Garage: starts at floor_id 2260
-    if space_id is None:
-        space = await (
-            supabase.table("spaces")
-            .upsert([{"floor_id": floor_id, "camera_id": camera_id,
-                      "space_type": space_type, "occupied": occupied}])
-            .execute()
-        )
-    else:
-        space = await (
-            supabase.table("spaces")
-            .upsert([{"space_id": space_id, "floor_id": floor_id, "camera_id": camera_id,
-                      "space_type": space_type, "occupied": occupied}])
-            .execute()
-        )
-    return space
+    # upsert all the records in one query rather than 1,000+
+    return await supabase.table("spaces").upsert(records).execute()
+
 
 async def add_seed_data(sb: AsyncClient):
     # upsert sites and lots
@@ -174,37 +182,43 @@ async def add_seed_data(sb: AsyncClient):
     await upsert_floor(supabase=sb, floor_id=19, lot_id=2, floor_num=3)
     await upsert_floor(supabase=sb, floor_id=20, lot_id=2, floor_num=4)
     print("Upserting Spaces")
-    # for upserting spaces, combine all records into an array so that we can upsert all 2,000+ spaces in one query
-    records = []
-    # space counts for each floor in Cottage Grove, calculated by adding up the spaces in each section on UNLV Park & Go
-    # will add Thomas and Mack when we figure out how the front-end will pull data from Supabase
-    space_counts = {"floor 1": {"id": 11, "staff": 201, "student": 26},
-                    "floor 2": {"id": 12, "staff": 39, "student": 378},
-                    "floor 3": {"id": 13, "staff": 0, "student": 417},
-                    "floor 4": {"id": 14, "staff": 0, "student": 417},
-                    "floor 5": {"id": 15, "staff": 0, "student": 417},
-                    "floor 6": {"id": 16, "staff": 0, "student": 384}}
-    # claude helped with this. I originally was upserting each record individually using for loops
-    # and I asked claude to optimize it. It then gave some code that was unnecessarily difficult to understand,
-    # so I asked it for a simpler implementation. It responded with code similar to what's below, but
-    # I did have to manually fix how it handled accessing dictionary values. claude also decided to take liberties
-    # when assigning camera_id for some reason. Overall, the structure was correct, but the actual data... not so much.
-    space_id = 1
-    for _, floor in space_counts.items(): # goes through every floor
-        for space_type in ("staff", "student"): # goes through every type of space (student and staff)
-            for i in range(floor[space_type]): # for each space, add a record for Supabase
-                records.append({
-                    "space_id": space_id,
-                    "floor_id": floor['id'],
-                    "camera_id": 500,
-                    "space_type": space_type,
-                    "occupied": random.choice([True, False]),
-                })
-                space_id += 1
-
-    # upserts all records in one query
-    await sb.table("spaces").upsert(records).execute()
-
+    # space_id ranges for each floor in Cottage Grove,
+    # calculated by having claude parse "webapp/data/garage-stalls-CG.json"
+    # I will add Thomas and Mack when we figure out if this method works
+    cottage_grove_spans = { # holds the spans of spot_ids for the different types of spots for each floor_id
+        11: {
+            "Student": [(38, 46), (62, 74), (308, 311)],
+            "Staff": [(1, 37), (47, 61), (104, 116), (135, 146),
+                      (165, 220), (249, 293), (298, 307)],
+            "Reserved": [(75, 103), (117, 134), (147, 164)],
+            "Short Term Paid Parking": [(221, 248)],
+            "Accessibility (ADA)": [(313, 316), (318, 330)],
+            "Electric Vehicle": [(294, 297)],
+            "Motorcycle": [(312, 312), (317, 317)],
+        },
+        12: {
+            "Student": [(331, 622), (641, 658), (679, 699), (702, 720)],
+            "Staff": [(623, 640), (659, 678)],
+            "Accessibility (ADA)": [(700, 701), (721, 722)],
+        },
+        13: {
+            "Student": [(723, 1091), (1094, 1112)],
+            "Accessibility (ADA)": [(1092, 1093), (1113, 1114)],
+        },
+        14: {
+            "Student": [(1115, 1483), (1486, 1504)],
+            "Accessibility (ADA)": [(1484, 1485), (1505, 1506)],
+        },
+        15: {
+            "Student": [(1507, 1875), (1878, 1896)],
+            "Accessibility (ADA)": [(1876, 1877), (1897, 1898)],
+        },
+        16: {
+            "Student": [(1899, 2235), (2238, 2256)],
+            "Accessibility (ADA)": [(2236, 2237), (2257, 2258)],
+        }
+    }
+    await bulk_upsert_spaces(supabase=sb, spans=cottage_grove_spans)
     print("Finished adding seed data!!!")
 
 
