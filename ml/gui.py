@@ -126,12 +126,11 @@ class CameraCheckRequest(PredictRequest):
 @app.post("/api/camera-check")
 def camera_check(req: CameraCheckRequest):
     """Same logic as serve.py's /predict with camera_id, plus the camera's layout for drawing."""
-    from camera_config import CameraConfigError, camera_summary, check_image_size, load_camera
+    from camera_config import CameraConfigError, camera_summary, for_frame, load_camera
 
     detections, width, height = run_detector(req.path, req.model, req.classes, req.conf)
     try:
-        camera = load_camera(req.camera_id)
-        check_image_size(camera, width, height)
+        camera = for_frame(load_camera(req.camera_id), width, height)
     except FileNotFoundError as error:
         raise HTTPException(404, str(error))
     except ValueError as error:
@@ -172,18 +171,24 @@ class RoisRequest(BaseModel):
 
 @app.get("/api/cameras/{camera_id}")
 def get_camera(camera_id: str):
-    from camera_config import CameraConfigError, read_raw  # local: keeps gui.py start-up light
+    from camera_config import CameraConfigError, layout_pixels, load_camera  # local: keeps gui.py start-up light
 
     try:
-        raw = read_raw(camera_id)
+        camera = layout_pixels(load_camera(camera_id))
+    except FileNotFoundError:
+        return {"camera_id": camera_id, "exists": False, "image_size": None, "spots": [], "rois": []}
     except ValueError as error:
         raise HTTPException(400, str(error))
     except CameraConfigError as error:
         raise HTTPException(500, str(error))
-    if raw is None:
-        return {"camera_id": camera_id, "exists": False, "image_size": None, "spots": [], "rois": []}
-    return {"camera_id": camera_id, "exists": True, **{k: raw.get(k, d) for k, d in
-            (("image_size", None), ("spots", []), ("rois", []))}}
+    # Pixel corners at the layout's reference size. The GUI rescales them to the image it draws on.
+    return {
+        "camera_id": camera_id,
+        "exists": True,
+        "image_size": list(camera["reference_size"]),
+        "spots": [{"id": s["spot_id"], "corners": s["polygon"].tolist()} for s in camera["spots"]],
+        "rois": [{"name": r["name"], "corners": r["polygon"].tolist()} for r in camera["rois"]],
+    }
 
 
 @app.put("/api/cameras/{camera_id}/rois")

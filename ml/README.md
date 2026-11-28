@@ -53,12 +53,12 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?conf=0.5&classes=2&cl
 
 Each camera has a file at `ml/cameras/<camera_id>.json`. The GUI's Regions tab writes it, and you can also edit it by hand. It holds:
 
-- `image_size`: the `[width, height]` the layout was drawn on. A snapshot of any other size is rejected with `400`.
+- `reference_size`: the `[width, height]` of the frame the layout was drawn on. It's used to draw and edit the layout. Frames of any size work, as long as their aspect ratio matches (within 1%). Any other shape is rejected with `400`.
 - `rois`: optional regions. A vehicle counts only when the middle of its bottom edge is inside a region. With no regions, every vehicle counts.
 - `spots`: one four-corner polygon per parking stall. Each spot has an `id`, which should match the stall's ID in the database.
 - `occupied_overlap`: how much of a stall a vehicle has to cover before the stall counts as occupied. The default is `0.3`.
 
-Corners are pixel coordinates in an image of exactly `image_size`. Every polygon must be convex and inside the frame, and spot IDs must be unique.
+Corners are stored as fractions of the frame: `x` runs from 0 at the left edge to 1 at the right, and `y` from 0 at the top to 1 at the bottom. One layout therefore works at any resolution with the same aspect ratio. A 1456×1088 camera and a 1920×1440 camera can share a layout. Every polygon must be convex and inside the frame, and spot IDs must be unique. Files in the older pixel format still load, and the first save rewrites them.
 
 With a `camera_id`, the service returns the count and the spot status, and no detection list:
 

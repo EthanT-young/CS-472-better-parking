@@ -30,7 +30,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 
-from camera_config import CameraConfigError, camera_summary, check_image_size, load_camera
+from camera_config import CameraConfigError, camera_summary, for_frame, load_camera
 from predict import ParkingDetector
 
 MODEL_PATH = os.environ.get("PARKING_MODEL", "models/parking_detector.pt")
@@ -87,8 +87,7 @@ def predict(
     camera = None
     if camera_id is not None:
         try:
-            camera = load_camera(camera_id)
-            check_image_size(camera, width, height)
+            camera = for_frame(load_camera(camera_id), width, height)
         except FileNotFoundError as error:
             raise HTTPException(404, str(error))
         except ValueError as error:

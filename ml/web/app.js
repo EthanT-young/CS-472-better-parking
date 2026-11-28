@@ -402,7 +402,7 @@ const roiCanvas = $("#roi-canvas");
 const roiCtx = roiCanvas.getContext("2d");
 const roiState = {
   camera: null,          // camera id that is loaded (may not have a config file yet)
-  cameraImageSize: null, // [width, height] the camera's config was drawn at, or null
+  size: null,            // [width, height] the spots and regions are in pixels of, or null for a new camera
   image: null,           // HTMLImageElement
   mode: "region",        // "region" or "spot": what drawing adds and which list is shown
   spots: [],             // [{id, corners}]
@@ -569,7 +569,7 @@ async function loadCamera() {
   try {
     const cam = await api(`/api/cameras/${encodeURIComponent(id)}`);
     roiState.camera = id;
-    roiState.cameraImageSize = cam.image_size;
+    roiState.size = cam.image_size;
     roiState.spots = cam.spots.map((s) => ({ id: s.id, corners: s.corners }));
     roiState.regions = cam.rois.map((r) => ({ name: r.name, corners: r.corners }));
     renderRegionList();
@@ -580,6 +580,21 @@ async function loadCamera() {
       : "New camera. Saving will create its config file.");
   } catch (err) {
     setRoiStatus(err.message, true);
+  }
+}
+
+// Scales the spots and regions from the size they're in to the size of the image now loaded,
+// so a layout drawn on one resolution lines up on another. Edits made so far are kept.
+function rescaleLayout(to) {
+  const from = roiState.size;
+  if (!from || (from[0] === to[0] && from[1] === to[1])) return;
+  const [fx, fy] = [to[0] / from[0], to[1] / from[1]];
+  const scale = (corners) => corners.map(([x, y]) => [x * fx, y * fy]);
+  roiState.spots.forEach((s) => { s.corners = scale(s.corners); });
+  roiState.regions.forEach((r) => { r.corners = scale(r.corners); });
+  roiState.size = to;
+  if (Math.abs((to[0] / to[1]) / (from[0] / from[1]) - 1) > 0.01) {
+    setRoiStatus(`Warning: this image is ${to.join("×")}, a different shape from the layout's ${from.join("×")}. The saved layout will be rejected.`, true);
   }
 }
 
@@ -594,9 +609,8 @@ function useSelectedImage() {
     roiState.image = img;
     const size = [img.naturalWidth, img.naturalHeight];
     $("#cam-image").textContent = `${state.selected} (${size[0]}×${size[1]})`;
-    if (roiState.cameraImageSize && roiState.cameraImageSize.join("x") !== size.join("x")) {
-      setRoiStatus(`Warning: the camera config is for ${roiState.cameraImageSize.join("×")}, not ${size.join("×")}.`, true);
-    }
+    rescaleLayout(size);
+    if (roiState.size === null) roiState.size = size;
     renderRegions();
     updateRoiControls();
   };

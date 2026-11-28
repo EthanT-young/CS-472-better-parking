@@ -4,7 +4,8 @@ Per-camera configuration: parking spots and regions of interest (ROIs).
 Each camera has a JSON file in ml/cameras/<camera_id>.json:
 
     {
-      "image_size": [width, height],
+      "coordinates": "normalized",
+      "reference_size": [width, height],
       "occupied_overlap": 0.3,
       "spots": [
         {"id": 1, "corners": [[x1, y1], [x2, y2], [x3, y3], [x4, y4]]},
@@ -16,8 +17,15 @@ Each camera has a JSON file in ml/cameras/<camera_id>.json:
       ]
     }
 
-Corners are pixel coordinates in a frame of exactly image_size. Spots and ROIs are convex
-four-corner polygons inside the frame. Spot ids must be unique.
+Corners are fractions of the frame, so x runs from 0 (left) to 1 (right) and y from 0 (top)
+to 1 (bottom). Because of that, one layout works for any resolution with the same aspect ratio.
+reference_size is the size of the frame the layout was drawn on. Frames of any size are scaled to
+the layout at request time, as long as their aspect ratio matches reference_size.
+
+Files written before this format used pixel corners with an "image_size" key. They still load,
+and the first save rewrites them in the normalized format.
+
+Spots and ROIs are convex four-corner polygons inside the frame. Spot ids must be unique.
 
 ROIs limit which vehicles count. A vehicle is inside an ROI when the bottom-centre of its box
 (where its wheels meet the ground) falls inside the ROI. With no ROIs, every vehicle counts.
@@ -37,6 +45,8 @@ ML_DIR = Path(__file__).resolve().parent
 CAMERA_DIR = ML_DIR / "cameras"
 DEFAULT_OVERLAP = 0.3
 CAMERA_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+ASPECT_TOLERANCE = 0.01  # frames may differ from the layout's aspect ratio by at most 1%
+EDGE_TOLERANCE = 1e-6
 
 
 class CameraConfigError(Exception):
@@ -48,24 +58,46 @@ def _check_camera_id(camera_id):
         raise ValueError(f"Invalid camera id: {camera_id!r}")
 
 
-def _polygon(corners, label, width, height):
-    polygon = np.array(corners, dtype=np.float32)
+def _check_aspect(width, height, reference_size):
+    rw, rh = reference_size
+    if abs((width / height) / (rw / rh) - 1) > ASPECT_TOLERANCE:
+        raise ValueError(
+            f"Image is {width}x{height}, which has a different aspect ratio from the layout's "
+            f"{rw}x{rh}. Use a frame with the same shape."
+        )
+
+
+def _validate_fractions(polygon, label):
+    """A normalized polygon: four corners, inside the frame, convex."""
     if polygon.shape != (4, 2):
         raise ValueError(f"{label} must have 4 corners")
     if not np.all(np.isfinite(polygon)):
         raise ValueError(f"{label} has non-finite coordinates")
-    if np.any(polygon[:, 0] < 0) or np.any(polygon[:, 0] > width) or \
-       np.any(polygon[:, 1] < 0) or np.any(polygon[:, 1] > height):
-        raise ValueError(f"{label} extends outside the {width}x{height} frame")
-    if not cv2.isContourConvex(polygon.reshape(-1, 1, 2)):
+    if np.any(polygon < -EDGE_TOLERANCE) or np.any(polygon > 1 + EDGE_TOLERANCE):
+        raise ValueError(f"{label} extends outside the frame")
+    if not cv2.isContourConvex(polygon.reshape(-1, 1, 2).astype(np.float32)):
         raise ValueError(f"{label} is not a convex polygon")
     return polygon
 
 
+def _to_fractions(corners, label, width, height, legacy_pixels):
+    polygon = np.array(corners, dtype=np.float64)
+    if polygon.shape != (4, 2):
+        raise ValueError(f"{label} must have 4 corners")
+    if not np.all(np.isfinite(polygon)):
+        raise ValueError(f"{label} has non-finite coordinates")
+    if legacy_pixels:
+        polygon = polygon / np.array([width, height], dtype=np.float64)
+    return _validate_fractions(polygon.astype(np.float32), label)
+
+
 def _parse(camera_id, config):
-    width, height = (int(v) for v in config["image_size"])
+    """Turn a config dict (either format) into the internal form, with fractional polygons."""
+    legacy = config.get("coordinates") != "normalized"
+    size_key = "image_size" if legacy else "reference_size"
+    width, height = (int(v) for v in config[size_key])
     if width <= 0 or height <= 0:
-        raise ValueError("image_size must be positive")
+        raise ValueError("The reference size must be positive")
     overlap = float(config.get("occupied_overlap", DEFAULT_OVERLAP))
     if not 0 < overlap <= 1:
         raise ValueError("occupied_overlap must be greater than 0 and at most 1")
@@ -77,18 +109,18 @@ def _parse(camera_id, config):
         if spot_id in seen_ids:
             raise ValueError(f"Duplicate spot id {spot_id}")
         seen_ids.add(spot_id)
-        polygon = _polygon(entry["corners"], f"Spot {spot_id}", width, height)
+        polygon = _to_fractions(entry["corners"], f"Spot {spot_id}", width, height, legacy)
         spots.append({"spot_id": spot_id, "polygon": polygon})
 
     rois = []
     for index, entry in enumerate(config.get("rois", []), start=1):
         name = str(entry.get("name") or f"roi-{index}")
-        polygon = _polygon(entry["corners"], f"ROI {name!r}", width, height)
+        polygon = _to_fractions(entry["corners"], f"ROI {name!r}", width, height, legacy)
         rois.append({"name": name, "polygon": polygon})
 
     return {
         "camera_id": camera_id,
-        "image_size": (width, height),
+        "reference_size": (width, height),
         "occupied_overlap": overlap,
         "spots": spots,
         "rois": rois,
@@ -124,6 +156,41 @@ def load_camera(camera_id):
         raise CameraConfigError(f"Config for camera {camera_id!r} is invalid: {error}") from error
 
 
+def for_frame(camera, width, height):
+    """
+    The camera's layout in pixels for a frame of this size. Raises ValueError if the frame's
+    aspect ratio doesn't match the layout's.
+    """
+    _check_aspect(width, height, camera["reference_size"])
+    scale = np.array([width, height], dtype=np.float32)
+    return {
+        **camera,
+        "spots": [{"spot_id": s["spot_id"], "polygon": s["polygon"] * scale} for s in camera["spots"]],
+        "rois": [{"name": r["name"], "polygon": r["polygon"] * scale} for r in camera["rois"]],
+    }
+
+
+def layout_pixels(camera):
+    """The layout in pixels at its reference size. The GUI draws and edits in these coordinates."""
+    width, height = camera["reference_size"]
+    return for_frame(camera, width, height)
+
+
+def _fractions_from_pixels(corners, label, width, height):
+    """Corners the GUI sent in pixels of a width x height frame, as fractions of that frame."""
+    polygon = np.array(corners, dtype=np.float64)
+    if polygon.shape != (4, 2):
+        raise ValueError(f"{label} must have 4 corners")
+    if not np.all(np.isfinite(polygon)):
+        raise ValueError(f"{label} has non-finite coordinates")
+    if np.any(polygon < -EDGE_TOLERANCE * width) or np.any(polygon[:, 0] > width + EDGE_TOLERANCE * width) \
+            or np.any(polygon[:, 1] > height + EDGE_TOLERANCE * height):
+        raise ValueError(f"{label} extends outside the {width}x{height} frame")
+    fractions = polygon / np.array([width, height], dtype=np.float64)
+    _validate_fractions(fractions.astype(np.float32), label)
+    return np.round(fractions, 6).tolist()
+
+
 def save_rois(camera_id, image_size, rois):
     """Replace a camera's ROIs and keep its spots. Creates the file if the camera is new."""
     return save_layout(camera_id, image_size, rois=rois)
@@ -138,21 +205,45 @@ def save_layout(camera_id, image_size, spots=None, rois=None):
     """
     Write a camera's spots and/or ROIs. A list left as None keeps what is already saved.
 
-    spots is a list of {"id": int, "corners": [[x, y] x 4]}, rois of {"name": str, "corners": ...}.
-    Raises ValueError for bad input, including an image_size that differs from the existing config.
+    spots is a list of {"id": int, "corners": [[x, y] x 4]} and rois of {"name": str, "corners": ...},
+    with pixel corners in a frame of image_size. They are stored as fractions of that frame.
+    Raises ValueError for bad input, or when image_size's aspect ratio differs from the saved layout.
     """
     _check_camera_id(camera_id)
-    existing = read_raw(camera_id) or {}
-    if existing and [int(v) for v in existing["image_size"]] != [int(v) for v in image_size]:
-        raise ValueError(
-            f"Camera {camera_id!r} is configured for {existing['image_size'][0]}x{existing['image_size'][1]}, "
-            f"not {image_size[0]}x{image_size[1]}"
-        )
+    width, height = int(image_size[0]), int(image_size[1])
+    if width <= 0 or height <= 0:
+        raise ValueError("image_size must be positive")
+
+    try:
+        existing = load_camera(camera_id)
+    except FileNotFoundError:
+        existing = None
+    if existing is not None:
+        _check_aspect(width, height, existing["reference_size"])
+
+    if spots is None:
+        spots_out = [{"id": s["spot_id"], "corners": np.round(s["polygon"], 6).tolist()}
+                     for s in (existing["spots"] if existing else [])]
+    else:
+        spots_out = [{"id": int(e["id"]),
+                      "corners": _fractions_from_pixels(e["corners"], f"Spot {e['id']}", width, height)}
+                     for e in spots]
+    if rois is None:
+        rois_out = [{"name": r["name"], "corners": np.round(r["polygon"], 6).tolist()}
+                    for r in (existing["rois"] if existing else [])]
+    else:
+        rois_out = [{"name": str(e.get("name") or f"roi-{i}"),
+                     "corners": _fractions_from_pixels(e["corners"], f"ROI {e.get('name')!r}", width, height)}
+                    for i, e in enumerate(rois, start=1)]
+
+    # The reference size stays fixed once a camera has a layout. Corners drawn on any frame of the
+    # same shape are stored as fractions, so they don't change the reference.
     config = {
-        "image_size": [int(v) for v in image_size],
-        "occupied_overlap": existing.get("occupied_overlap", DEFAULT_OVERLAP),
-        "spots": existing.get("spots", []) if spots is None else spots,
-        "rois": existing.get("rois", []) if rois is None else rois,
+        "coordinates": "normalized",
+        "reference_size": list(existing["reference_size"]) if existing else [width, height],
+        "occupied_overlap": existing["occupied_overlap"] if existing else DEFAULT_OVERLAP,
+        "spots": spots_out,
+        "rois": rois_out,
     }
     camera = _parse(camera_id, config)  # validate before anything is written
 
@@ -164,15 +255,6 @@ def save_layout(camera_id, image_size, spots=None, rois=None):
     return camera
 
 
-def check_image_size(camera, width, height):
-    """Raise ValueError if a frame's size doesn't match the size the camera's spots were drawn at."""
-    if (width, height) != camera["image_size"]:
-        raise ValueError(
-            f"Image is {width}x{height} but camera {camera['camera_id']} is configured for "
-            f"{camera['image_size'][0]}x{camera['image_size'][1]}"
-        )
-
-
 def _inside_any_roi(camera, point):
     x, y = float(point[0]), float(point[1])
     return any(cv2.pointPolygonTest(roi["polygon"].reshape(-1, 1, 2), (x, y), False) >= 0
@@ -180,7 +262,8 @@ def _inside_any_roi(camera, point):
 
 
 def in_roi_flags(camera, detections):
-    """One bool per detection: True when its bottom-centre is inside an ROI. With no ROIs, all True."""
+    """One bool per detection: True when its bottom-centre is inside an ROI. With no ROIs, all True.
+    camera must already be in pixels (see for_frame)."""
     if not camera["rois"]:
         return [True] * len(detections)
     flags = []
@@ -199,7 +282,8 @@ def spot_status(camera, detections):
     """
     One status dict per spot. occupied is True or False, or None when the spot can't be seen:
     if the camera has regions and the spot's centre lies outside all of them, the spot is unknown.
-    detections should already be the vehicles inside the regions.
+    camera must already be in pixels (see for_frame). detections should already be the vehicles
+    inside the regions.
     """
     boxes = [
         np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.float32)
@@ -226,7 +310,8 @@ def spot_status(camera, detections):
 
 
 def camera_summary(camera, detections):
-    """Everything the service and the GUI report for one frame, from the same logic."""
+    """Everything the service and the GUI report for one frame, from the same logic.
+    camera must already be in pixels for this frame (see for_frame)."""
     flags = in_roi_flags(camera, detections)
     in_rois = [d for d, inside in zip(detections, flags) if inside]
     spots = spot_status(camera, in_rois)
