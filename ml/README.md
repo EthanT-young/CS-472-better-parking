@@ -4,20 +4,24 @@ This guide explains how to use the `ParkingDetector` class for vehicle detection
 
 ## Setup
 
-Before running the inference script, ensure your Conda environment is activated and dependencies are installed:
+Tested with Python 3.12.
 
 ```bash
-# Activate your project's conda environment
-conda activate <your_env_name>
+# 1. Create and activate a Python 3.12 environment
+conda create -n parking python=3.12 -y
+conda activate parking
 
-# Install required ML libraries (only needed once)
+# 2. Install the dependencies
+cd ml/
 pip install -r requirements.txt
 
-# Ensure you have the latest model weights
+# 3. Download the detector weights to models/parking_detector.pt
 python updateModel.py
-
-
 ```
+
+If you have an NVIDIA GPU, install a CUDA build of torch from pytorch.org before step 2. Without a GPU the code still runs on the CPU, only more slowly.
+
+Elevated cameras also need the classifier weights in `models/elevated_spot_cls.pt`. Until those are published, elevated cameras return an error.
 
 ## Quick Start
 

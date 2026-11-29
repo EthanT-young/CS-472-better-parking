@@ -1,10 +1,13 @@
-ultralytics>=8.0.0
-torch>=1.8.0
-torchvision
-scikit-learn>=1.0.0
-opencv-python>=4.6.0
-numpy>=1.22.0
-matplotlib>=3.5.0
-fastapi>=0.110
-uvicorn>=0.20
-python-multipart>=0.0.9
+# Runtime for the inference service (serve.py), the setup GUI (gui.py), and the detector and classifier.
+# Tested with Python 3.12 and the versions below.
+#
+# For an NVIDIA GPU, install a CUDA build of torch first (see the README). Without a GPU the code
+# still runs on the CPU, just more slowly.
+ultralytics==8.4.183
+torch==2.14.1
+torchvision==0.29.1
+opencv-python>=4.10
+numpy>=1.26
+fastapi==0.150.0
+uvicorn>=0.30
+python-multipart==0.0.32
