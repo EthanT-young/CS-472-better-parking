@@ -64,8 +64,10 @@ class ParkingDetector:
         results = self._predict(image_path, min_confidence)
         return len(results[0].boxes)
 
-    def get_detections(self, image_path, min_confidence=0.5, classes=None):
-        results = self._predict(image_path, min_confidence, classes)
+    def get_detections(self, image_path, min_confidence=0.5, classes=None, imgsz=None):
+        # imgsz is the side length the frame is resized to before detection. None keeps the model's default.
+        extra = {"imgsz": imgsz} if imgsz else {}
+        results = self._predict(image_path, min_confidence, classes, **extra)
         detections = []
 
         # Grabs all boxes from GPU now to the CPU, reducing sync time

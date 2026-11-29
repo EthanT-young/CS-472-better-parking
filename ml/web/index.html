@@ -13,6 +13,7 @@
       <button class="tab active" data-view="predict">Predict</button>
       <button class="tab" data-view="train">Train</button>
       <button class="tab" data-view="test">Test</button>
+      <button class="tab" data-view="regions">Regions</button>
     </nav>
   </header>
 
@@ -24,6 +25,7 @@
         <input id="path-input" spellcheck="false" placeholder="Folder path">
         <button type="submit">Go</button>
       </form>
+      <nav id="crumbs" class="crumbs" aria-label="Current folder"></nav>
       <input id="filter-input" type="search" placeholder="Filter images…">
       <ul id="file-list" class="file-list" tabindex="0"></ul>
       <div id="file-count" class="muted">—</div>
@@ -34,6 +36,9 @@
         <label class="field grow">Model
           <input id="model-input" list="model-options" spellcheck="false" value="models/parking_detector.pt">
           <datalist id="model-options"></datalist>
+        </label>
+        <label class="field">Camera (optional)
+          <input id="cam-predict-input" spellcheck="false" placeholder="e.g. garage-1">
         </label>
         <label class="field">Confidence <span id="conf-value">0.50</span>
           <input id="conf-input" type="range" min="0.05" max="0.95" step="0.05" value="0.5">
@@ -97,6 +102,46 @@
       </div>
     </form>
     <pre class="log"></pre>
+  </section>
+
+  <!-- Regions of interest -->
+  <section id="view-regions" class="view regions">
+    <aside class="sidebar">
+      <label class="field">Camera ID
+        <input id="cam-input" spellcheck="false" placeholder="garage-1">
+      </label>
+      <button id="cam-load-btn" type="button">Load camera</button>
+      <label class="field">View
+        <select id="cam-view-select" disabled>
+          <option value="front">Front (counts vehicles)</option>
+          <option value="elevated">Elevated (classifies spots)</option>
+        </select>
+      </label>
+      <label class="field" title="0 runs at the frame's own resolution. Otherwise a fixed size, a multiple of 32.">Detector size (0 = frame's own)
+        <input id="cam-imgsz-input" type="number" min="0" max="2048" step="32" value="0" disabled>
+      </label>
+      <button id="use-image-btn" type="button">Use image selected in Predict</button>
+      <div id="cam-image" class="muted">No image loaded</div>
+      <ul id="roi-list" class="roi-list"></ul>
+      <div id="roi-status" class="muted"></div>
+    </aside>
+
+    <main class="predict-main">
+      <div class="toolbar">
+        <span class="muted">Drag for a rectangle, or click four corners for an angled region (Esc cancels). Regions limit which vehicles count.</span>
+        <div class="actions">
+          <button id="mode-region-btn" type="button" class="active">Regions</button>
+          <button id="mode-spot-btn" type="button">Spots</button>
+          <button id="roi-clear-btn" type="button">Clear</button>
+          <button id="roi-save-btn" class="primary" disabled>Save regions</button>
+          <button id="spot-save-btn" class="primary" disabled>Save spots</button>
+        </div>
+      </div>
+      <div id="roi-stage" class="stage">
+        <canvas id="roi-canvas"></canvas>
+        <div id="roi-message" class="stage-message">Load a camera, then choose an image.</div>
+      </div>
+    </main>
   </section>
 
   <script src="app.js"></script>

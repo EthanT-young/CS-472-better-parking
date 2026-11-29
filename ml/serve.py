@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Inference service for the backend. Loads the model once at startup and keeps it in
+Inference service for the backend. Loads the detector once at startup and keeps it in
 memory, so each snapshot only pays for inference instead of Python and model startup.
 
     python serve.py                      # http://127.0.0.1:8001
@@ -14,6 +14,17 @@ API:
                   each detection has bbox [x1, y1, x2, y2], center, confidence, class_id, class_name
                   (pixel coordinates in the uploaded image)
 
+                  with camera_id=<id> (e.g. ?camera_id=garage-1) the camera's configured view decides
+                  how the frame is read:
+                    "front"     the detector counts vehicles inside the camera's regions and checks
+                                each spot for overlap. count_meaning is "vehicles".
+                    "elevated"  a classifier decides each spot's occupancy directly. count is the
+                                number of occupied spots, and count_meaning is "occupied_spots".
+                  Both return {"count", "count_meaning", "camera_id", "view", "inference_ms",
+                  "occupied", "free", "unknown", "spots"}. Each spot is {spot_id, occupied, ...};
+                  occupied is null (unknown) for a spot outside every region.
+                  Optional view=<front|elevated> is checked against the camera's configured view,
+                  and a mismatch returns 400. The camera's config is the source of truth.
 """
 
 import os
@@ -25,6 +36,10 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 
+from pathlib import Path
+
+from camera_config import VIEWS, CameraConfigError, detector_size, for_frame, load_camera
+from camera_inference import classifier_loaded, elevated_result, front_result, get_classifier
 from predict import ParkingDetector
 
 MODEL_PATH = os.environ.get("PARKING_MODEL", "models/parking_detector.pt")
@@ -35,6 +50,7 @@ detector = None
 _lock = threading.Lock()
 
 
+
 @asynccontextmanager
 async def lifespan(app):
     global detector
@@ -43,6 +59,16 @@ async def lifespan(app):
     # Fake image for first run
     detector.get_detections(np.zeros((720, 1280, 3), dtype=np.uint8))
     print(f"Model loaded from {MODEL_PATH} on {device()}")
+    # Load and warm the elevated classifier too, so the first elevated snapshot isn't slow.
+    # A missing classifier file only stops elevated cameras from working, so the service still starts.
+    try:
+        classifier = get_classifier()
+        elevated_result("warm-up", classifier,
+                        {"spots": [], "rois": [], "reference_size": (1000, 750)},
+                        np.zeros((750, 1000, 3), dtype=np.uint8))
+        print(f"Elevated classifier loaded: {classifier.info}")
+    except FileNotFoundError as error:
+        print(f"Elevated classifier not loaded ({error}). Elevated cameras will return 500 until it is.")
     yield
 
 
@@ -53,6 +79,9 @@ def device():
     return str(detector.model.predictor.device)
 
 
+
+
+
 @app.get("/health")
 def health():
     return {
@@ -60,6 +89,8 @@ def health():
         "model": MODEL_PATH,
         "device": device(),
         "classes": detector.model.names,
+        "views": list(VIEWS),
+        "elevated_model": classifier_loaded().info if classifier_loaded() is not None else None,
     }
 
 
@@ -68,6 +99,8 @@ def predict(
     image: UploadFile = File(...),
     conf: float = Query(0.5, ge=0, le=1),
     classes: list[int] | None = Query(None, description="Class IDs to detect. Default: 2 3 5 7"),
+    camera_id: str | None = Query(None, description="Camera whose spots to check (ml/cameras/<id>.json)"),
+    view: str | None = Query(None, description="Optional check: must match the camera's configured view"),
 ):
     data = image.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
@@ -76,17 +109,53 @@ def predict(
     if img is None:
         raise HTTPException(400, "Could not decode image")
 
+    height, width = img.shape[:2]
+    if view is not None and camera_id is None:
+        raise HTTPException(400, "view needs a camera_id")
+    if view is not None and view not in VIEWS:
+        raise HTTPException(400, f"view must be one of {', '.join(VIEWS)}")
+
+    camera = None
+    if camera_id is not None:
+        try:
+            config = load_camera(camera_id)
+            if view is not None and view != config["view"]:
+                raise HTTPException(400, f"Camera {camera_id!r} is configured as {config['view']!r}, "
+                                         f"but the request says {view!r}")
+            camera = for_frame(config, width, height)
+        except FileNotFoundError as error:
+            raise HTTPException(404, str(error))
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+        except CameraConfigError as error:
+            raise HTTPException(500, str(error))
+
+    if camera is not None and camera["view"] == "elevated":
+        try:
+            classifier = get_classifier()
+        except FileNotFoundError as error:
+            raise HTTPException(500, str(error))
+        response, _ = elevated_result(camera_id, classifier, camera, img)
+        return response
+
     start = time.perf_counter()
     with _lock:
-        detections = detector.get_detections(img, min_confidence=conf, classes=classes)
-    height, width = img.shape[:2]
-    return {
-        "count": len(detections),
-        "width": width,
-        "height": height,
-        "inference_ms": round((time.perf_counter() - start) * 1000, 1),
-        "detections": detections,
-    }
+        imgsz = detector_size(width, height, camera["detector_imgsz"] if camera is not None else None)
+        detections = detector.get_detections(img, min_confidence=conf, classes=classes, imgsz=imgsz)
+    inference_ms = round((time.perf_counter() - start) * 1000, 1)
+
+    if camera is None:
+        return {
+            "count": len(detections),
+            "width": width,
+            "height": height,
+            "inference_ms": inference_ms,
+            "detections": detections,
+        }
+
+    # A front camera: only vehicles inside its regions are counted
+    response, _ = front_result(camera_id, camera, detections, imgsz, inference_ms, Path(MODEL_PATH).stem)
+    return response
 
 
 if __name__ == "__main__":
