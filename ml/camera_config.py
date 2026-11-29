@@ -321,9 +321,6 @@ def in_roi_flags(camera, detections):
     return flags
 
 
-def vehicles_in_rois(camera, detections):
-    """Keep only detections whose bottom-centre is inside an ROI. With no ROIs, keep everything."""
-    return [d for d, inside in zip(detections, in_roi_flags(camera, detections)) if inside]
 
 
 def spot_status(camera, detections):

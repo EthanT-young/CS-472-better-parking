@@ -22,7 +22,6 @@ DEFAULT_WEIGHTS = ML_DIR / "models" / "elevated_spot_cls.pt"
 CLASSIFY_SIZE = 128  # the input size the classifier was trained at
 # A call below this confidence is reported as unknown (occupied None), not as occupied or free.
 MIN_CONFIDENCE = 0.70
-LABELS = ["empty", "occupied"]
 
 
 class ElevatedClassifier:
