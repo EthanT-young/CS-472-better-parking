@@ -3,8 +3,8 @@
 Inference service for the backend. Loads the detector once at startup and keeps it in
 memory, so each snapshot only pays for inference instead of Python and model startup.
 
-    python serve.py                      # http://127.0.0.1:8001
-    python serve.py --model models/parking_detector.pt --host 0.0.0.0 --port 8001
+    python -m parking.serve                      # http://127.0.0.1:8001
+    python -m parking.serve --model models/parking_detector.pt --host 0.0.0.0 --port 8001
 
 API:
   GET  /health    model path, device and class names; use as a readiness check
@@ -38,11 +38,12 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 
 from pathlib import Path
 
-from camera_config import VIEWS, CameraConfigError, detector_size, for_frame, load_camera
-from camera_inference import classifier_loaded, elevated_result, front_result, get_classifier
-from predict import ParkingDetector
+from .camera_config import VIEWS, CameraConfigError, detector_size, for_frame, load_camera
+from .camera_inference import classifier_loaded, elevated_result, front_result, get_classifier
+from .paths import DEFAULT_DETECTOR
+from .predict import ParkingDetector
 
-MODEL_PATH = os.environ.get("PARKING_MODEL", "models/parking_detector.pt")
+MODEL_PATH = os.environ.get("PARKING_MODEL", str(DEFAULT_DETECTOR))
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 detector = None

@@ -1,14 +1,14 @@
 """
 Cut a parking space out of a frame, so training and inference crop spots the same way.
 
-prepare_pklot.py uses these to build the training crops, and elevated.py uses them to crop each
+elevated.py uses these to crop each
 spot of a live frame before classifying it. Keep them in one place so the two can't drift apart.
 """
 
 import cv2
 import numpy as np
 
-CROP_SIZE = 96  # pixels on each side, the size prepare_pklot.py used for its training crops
+CROP_SIZE = 96  # pixels on each side, the size the classifier was trained on
 
 
 def order_corners(corners):

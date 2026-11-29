@@ -41,8 +41,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ML_DIR = Path(__file__).resolve().parent
-CAMERA_DIR = ML_DIR / "cameras"
+from .paths import CAMERA_DIR
+
 DEFAULT_OVERLAP = 0.3
 CAMERA_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 # "front": a camera at street or garage height. Counts vehicles with the detector.

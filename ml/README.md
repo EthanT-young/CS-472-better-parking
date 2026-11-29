@@ -16,7 +16,7 @@ cd ml/
 pip install -r requirements.txt
 
 # 3. Download the detector weights to models/parking_detector.pt
-python updateModel.py
+python scripts/updateModel.py
 ```
 
 If you have an NVIDIA GPU, install a CUDA build of torch from pytorch.org before step 2. Without a GPU the code still runs on the CPU, only more slowly.
@@ -31,8 +31,8 @@ The backend should call this service for each camera snapshot. The service loads
 
 ```bash
 cd ml/
-python serve.py        # http://127.0.0.1:8001
-python serve.py --host 0.0.0.0 --port 8001 --model models/parking_detector.pt   # reachable from other machines
+python -m parking.serve        # http://127.0.0.1:8001
+python -m parking.serve --host 0.0.0.0 --port 8001 --model models/parking_detector.pt   # reachable from other machines
 ```
 
 - `GET /health` returns the loaded model, the device it runs on (`cuda:0`, `mps` or `cpu`) and the class names. Use it to check the service is up.
@@ -107,12 +107,12 @@ Requests are handled one at a time, since the model can't run several at once. T
 
 ```bash
 cd ml/
-python gui.py          # then open http://127.0.0.1:8000
+python -m parking.gui          # then open http://127.0.0.1:8000
 ```
 
 - **Predict**: type or browse to a folder in the sidebar, then click an image (or use the arrow keys) to run the model on it. Detections are drawn over the image. Change the model, confidence, and vehicle classes in the toolbar. The confidence slider and class checkboxes filter the results instantly without rerunning the model, and results are remembered when you revisit an image. Click *Run* to force a fresh run. *Save annotated* downloads the image with its boxes.
-- **Train**: same options as `train.py`. Output streams into the log, and *Stop* cancels the run.
-- **Test**: runs `test.py` against a dataset split and shows the mAP results in the log.
+- **Train**: same options as `training/train.py`. Output streams into the log, and *Stop* cancels the run.
+- **Test**: runs `training/test.py` against a dataset split and shows the mAP results in the log.
 - **Regions**: load a camera by ID, pick an image from the Predict tab, and draw its regions and spots. Save each one separately. The Predict tab has a *Camera* field, and when it's filled in, the result line shows the count and the spot status.
 
 Use `--port` to change the port. On WSL, open the URL in your Windows browser as usual. Use `--host 0.0.0.0` only on a trusted network, because the GUI can browse folders on this machine.
@@ -121,7 +121,7 @@ Use `--port` to change the port. On WSL, open the URL in your Windows browser as
 
 ```bash
 cd ml/
-python predict.py --image path/to/garage_image.jpg
+python -m parking.predict --image path/to/garage_image.jpg
 
 
 ```
@@ -129,7 +129,7 @@ python predict.py --image path/to/garage_image.jpg
 ### Python Code
 
 ```python
-from predict import ParkingDetector
+from parking.predict import ParkingDetector
 
 detector = ParkingDetector("models/parking_detector.pt")
 count = detector.count_vehicles("garage_image.jpg")
@@ -156,26 +156,26 @@ Pass all your images in one command rather than running the script once per imag
 
 ```bash
 # Count all vehicles
-python predict.py --image garage.jpg
+python -m parking.predict --image garage.jpg
 
 # Detect only cars
-python predict.py --image garage.jpg --classes 2
+python -m parking.predict --image garage.jpg --classes 2
 
 # Detect cars and motorcycles
-python predict.py --image garage.jpg --classes 2 3
+python -m parking.predict --image garage.jpg --classes 2 3
 
 # Visualize detections and save to output.jpg
-python predict.py --image garage.jpg --visualize
+python -m parking.predict --image garage.jpg --visualize
 
 # Visualize and save to a custom file
-python predict.py --image garage.jpg --visualize --output my_results.jpg
+python -m parking.predict --image garage.jpg --visualize --output my_results.jpg
 
 # Count vehicles in several images, or every image in a folder
-python predict.py --image a.jpg b.jpg c.jpg
-python predict.py --image path/to/garage_images/
+python -m parking.predict --image a.jpg b.jpg c.jpg
+python -m parking.predict --image path/to/garage_images/
 
 # Annotate a whole folder, saving the results into annotated/
-python predict.py --image path/to/garage_images/ --visualize --output annotated/
+python -m parking.predict --image path/to/garage_images/ --visualize --output annotated/
 
 
 ```
@@ -237,7 +237,7 @@ detector.visualize("garage.jpg", "annotated_output.jpg")
 Run detection on multiple images at once instead of calling predict for multiple images in a loop. Each result is an ultralytics Results object.
 
 ```python
-from predict import ParkingDetector, collect_images
+from parking.predict import ParkingDetector, collect_images
 
 # expands folders into image paths
 images = collect_images(["garage_images/"])  
@@ -309,22 +309,9 @@ for section, spots in [("section_a.jpg", 20), ("section_b.jpg", 35)]:
 
 ## Spot classifier (PKLot)
 
-For elevated camera views, we train a classifier that decides whether each parking space is occupied or empty. The training data is the PKLot dataset (UFPR04 and UFPR05). Two scripts do the work:
+Elevated cameras use a classifier that decides whether each parking space is occupied or empty. It was trained on the PKLot dataset (UFPR04 and UFPR05). The trained weights ship as `models/elevated_spot_cls.pt`, so you don't need to retrain it. The training scripts and the PKLot data were removed from this repository.
 
-```bash
-# Cut every space out of the full PKLot images into labelled crops
-python prepare_pklot.py --src datasets/pklot/raw
-
-# Train on the crops (one model at a time)
-python train_pklot_cls.py --model yolo11l-cls.pt --epochs 10 --imgsz 128
-
-# Train on one lot and test on the other
-python train_pklot_cls.py --model yolo11l-cls.pt --train-subset UFPR04 --test-subset UFPR05
-```
-
-Crops are split by day, so the same day never appears in both training and testing. Each run writes `metrics.json` (accuracy, F1, and the confusion matrix, overall and per lot and weather) into `runs/cls/`.
-
-Test accuracy at 128-pixel crops and 10 epochs:
+The training results are kept in `runs/cls/` (each run has `metrics.json` with accuracy, F1, and the confusion matrix, overall and per lot and weather). Test accuracy at 128-pixel crops and 10 epochs:
 
 | Model | Mixed split (both lots) | Trained on UFPR04, tested on UFPR05 | Trained on UFPR05, tested on UFPR04 |
 |---|---|---|---|
@@ -332,7 +319,7 @@ Test accuracy at 128-pixel crops and 10 epochs:
 | YOLO11m-cls | 99.91% | 99.31% | 94.68% |
 | ResNet-18 | 99.87% | 98.46% | 86.28% |
 
-The mixed split is the easiest case, since the test days come from lots the model has already seen. The cross-lot columns are a better guide to how a model will do on a new camera. YOLO11l-cls was the most accurate in both cross-lot directions, so it's the model to use for deployment. The model weights are git-ignored, so they're shared separately (for example, as a release asset).
+The mixed split is the easiest case, since the test days come from lots the model has already seen. The cross-lot columns are a better guide to how a model will do on a new camera. YOLO11l-cls was the most accurate in both cross-lot directions, which is why it's the deployed model. The model weights are git-ignored, so they're shared separately (for example, as a release asset).
 
 ### Dataset credit and terms
 
@@ -344,7 +331,7 @@ The dataset itself is obtained on request from the [UFPR parking-lot database pa
 
 ## Troubleshooting
 
-**"Model file not found"** — Run `python updateModel.py` first to get the latest model.
+**"Model file not found"** — Run `python scripts/updateModel.py` first to get the latest model.
 
 **"ModuleNotFoundError: No module named 'ultralytics'"** — Your Conda environment is not activated. Run `conda activate <your_env_name>`.
 

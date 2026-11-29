@@ -10,8 +10,8 @@ Both call these functions, so a camera gives the same answer wherever it is chec
 import threading
 import time
 
-from camera_config import camera_summary, for_frame
-from elevated import ElevatedClassifier, classify_frame, totals
+from .camera_config import camera_summary, for_frame
+from .elevated import ElevatedClassifier, classify_frame, totals
 
 _classifier = None
 _classifier_lock = threading.Lock()

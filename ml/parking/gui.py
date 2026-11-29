@@ -2,7 +2,7 @@
 """
 Web GUI for running, training, and testing the parking detection model.
 
-    python gui.py            # then open http://127.0.0.1:8000
+    python -m parking.gui            # then open http://127.0.0.1:8000
 
 Serves the frontend in web/ and a small JSON API:
   GET  /api/browse         list sub-folders and images in a folder
@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-ML_DIR = Path(__file__).resolve().parent
+from .paths import ML_DIR, WEB_DIR
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 app = FastAPI(title="Parking Model GUI")
@@ -82,7 +82,7 @@ _detector_lock = threading.Lock()
 
 class PredictRequest(BaseModel):
     path: str
-    model: str = "models/parking_detector.pt"
+    model: str = "models/parking_detector.pt"  # relative to ml/
     classes: list[int] = [2, 3, 5, 7]
     conf: float = 0.5
 
@@ -92,9 +92,9 @@ def run_detector(path, model, classes, conf, imgsz_override=None):
     Run a model on an image in the project. Returns (detections, width, height). The detector runs
     at the image's own resolution unless imgsz_override is given.
     """
-    from predict import ParkingDetector  # deferred: importing ultralytics is slow
+    from .predict import ParkingDetector  # deferred: importing ultralytics is slow
     import cv2
-    from camera_config import detector_size
+    from .camera_config import detector_size
 
     image_path = resolve(path)
     model_path = resolve(model)
@@ -134,9 +134,9 @@ def camera_check(req: CameraCheckRequest):
     and boxes the Predict tab draws. Setup-only tool: nothing here changes the stored layout.
     """
     import cv2
-    from camera_config import CameraConfigError, load_camera
-    from camera_config import detector_size
-    from camera_inference import elevated_result, front_result, get_classifier, prepare
+    from .camera_config import CameraConfigError, load_camera
+    from .camera_config import detector_size
+    from .camera_inference import elevated_result, front_result, get_classifier, prepare
 
     try:
         config = load_camera(req.camera_id)
@@ -211,7 +211,7 @@ class RoisRequest(BaseModel):
 
 @app.get("/api/cameras/{camera_id}")
 def get_camera(camera_id: str):
-    from camera_config import CameraConfigError, layout_pixels, load_camera  # local: keeps gui.py start-up light
+    from .camera_config import CameraConfigError, layout_pixels, load_camera  # local: keeps gui.py start-up light
 
     try:
         camera = layout_pixels(load_camera(camera_id))
@@ -235,7 +235,7 @@ def get_camera(camera_id: str):
 
 @app.put("/api/cameras/{camera_id}/rois")
 def put_rois(camera_id: str, req: RoisRequest):
-    from camera_config import CameraConfigError, save_rois
+    from .camera_config import CameraConfigError, save_rois
 
     if len(req.image_size) != 2:
         raise HTTPException(400, "image_size must be [width, height]")
@@ -256,7 +256,7 @@ class SpotsRequest(BaseModel):
 
 @app.put("/api/cameras/{camera_id}/spots")
 def put_spots(camera_id: str, req: SpotsRequest):
-    from camera_config import CameraConfigError, save_spots
+    from .camera_config import CameraConfigError, save_spots
 
     if len(req.image_size) != 2:
         raise HTTPException(400, "image_size must be [width, height]")
@@ -276,7 +276,7 @@ class SettingsRequest(BaseModel):
 
 @app.put("/api/cameras/{camera_id}/settings")
 def put_settings(camera_id: str, req: SettingsRequest):
-    from camera_config import CameraConfigError, set_settings
+    from .camera_config import CameraConfigError, set_settings
 
     try:
         set_settings(camera_id, view=req.view, detector_imgsz=req.detector_imgsz)
@@ -292,8 +292,8 @@ def put_settings(camera_id: str, req: SettingsRequest):
 # --- Training / testing jobs ---
 
 class Job:
-    def __init__(self, script):
-        self.script = script
+    def __init__(self, module):
+        self.module = module  # run as a module so the parking package is importable
         self.proc = None
         self.log = ""
         self.command = None
@@ -303,7 +303,7 @@ class Job:
         return self.proc is not None and self.proc.poll() is None
 
     def start(self, args):
-        cmd = [sys.executable, "-u", self.script]
+        cmd = [sys.executable, "-u", "-m", self.module]
         for flag, value in args.items():
             if str(value).strip():
                 cmd += [f"--{flag}", str(value).strip()]
@@ -328,7 +328,7 @@ class Job:
         return {"running": self.running, "exit_code": code, "log": self.log[since:], "offset": len(self.log)}
 
 
-JOBS = {"train": Job("train.py"), "test": Job("test.py")}
+JOBS = {"train": Job("training.train"), "test": Job("training.test")}
 
 
 def get_job(name):
@@ -358,7 +358,7 @@ def stop_job(name: str):
     return job.status()
 
 
-app.mount("/", StaticFiles(directory=ML_DIR / "web", html=True), name="web")
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
 
 
 if __name__ == "__main__":

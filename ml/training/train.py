@@ -4,9 +4,10 @@ from pathlib import Path
 import torch
 from ultralytics import YOLO
 
-ML_DIR = Path(__file__).resolve().parent
-MODEL_PATH = ML_DIR / "models" / "parking_detector.pt"
-RUNS_DIR = ML_DIR / "runs" / "train"
+from parking.paths import DEFAULT_DETECTOR, RUNS_DIR
+
+MODEL_PATH = DEFAULT_DETECTOR
+TRAIN_RUNS = RUNS_DIR / "train"
 
 def get_best_device():
     if torch.cuda.is_available():
@@ -34,7 +35,7 @@ def train_model(data, epochs, batch, imgsz, name):
         imgsz=imgsz,
         plots=True,
         device=device,
-        project=str(RUNS_DIR),
+        project=str(TRAIN_RUNS),
         name=name,
         exist_ok=True,
     )

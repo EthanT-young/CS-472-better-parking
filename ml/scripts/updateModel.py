@@ -15,7 +15,9 @@ from pathlib import Path
 REPO_OWNER = "EthanT-young"
 REPO_NAME = "CS-472-better-parking"
 MODEL_FILENAME = "parking_detector.pt"
-OUTPUT_PATH = Path("models/parking_detector.pt")
+# The weights go into ml/models/, wherever this script is run from
+ML_DIR = Path(__file__).resolve().parents[1]
+OUTPUT_PATH = ML_DIR / "models" / "parking_detector.pt"
 
 def get_auth_headers():
     """Return headers, including a GitHub token if available in the environment."""

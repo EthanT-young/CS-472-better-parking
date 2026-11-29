@@ -3,7 +3,7 @@ Occupancy for elevated cameras: one classifier call per visible parking spot.
 
 A front camera counts vehicles with the detector, then checks each spot for overlap. An elevated
 camera has a clear view of each space, so the classifier looks at each space directly. It is
-trained on PKLot crops (see train_pklot_cls.py), and each spot is cut out the same way.
+trained on PKLot crops, and each spot is cut out the same way (see spot_crops.py).
 
 The weights file defaults to ml/models/elevated_spot_cls.pt. Set PARKING_ELEVATED_MODEL to use
 another file. Each result records the model's name and a short SHA-256 of its weights, so a
@@ -14,11 +14,10 @@ import hashlib
 import os
 from pathlib import Path
 
-from camera_config import spot_visible
-from spot_crops import crop_space
+from .camera_config import spot_visible
+from .paths import DEFAULT_CLASSIFIER
+from .spot_crops import crop_space
 
-ML_DIR = Path(__file__).resolve().parent
-DEFAULT_WEIGHTS = ML_DIR / "models" / "elevated_spot_cls.pt"
 CLASSIFY_SIZE = 128  # the input size the classifier was trained at
 # A call below this confidence is reported as unknown (occupied None), not as occupied or free.
 MIN_CONFIDENCE = 0.70
@@ -28,7 +27,7 @@ class ElevatedClassifier:
     def __init__(self, weights=None):
         from ultralytics import YOLO  # deferred: importing ultralytics is slow
 
-        path = Path(weights or os.environ.get("PARKING_ELEVATED_MODEL", DEFAULT_WEIGHTS))
+        path = Path(weights or os.environ.get("PARKING_ELEVATED_MODEL", DEFAULT_CLASSIFIER))
         if not path.is_file():
             raise FileNotFoundError(f"Elevated classifier not found: {path}")
         self.model = YOLO(str(path))
