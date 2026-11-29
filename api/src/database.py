@@ -184,7 +184,6 @@ async def add_seed_data(sb: AsyncClient):
     print("Upserting Spaces")
     # space_id ranges for each floor in Cottage Grove,
     # calculated by having claude parse "webapp/data/garage-stalls-CG.json"
-    # I will add Thomas and Mack when we figure out if this method works
     cottage_grove_spans = { # holds the spans of spot_ids for the different types of spots for each floor_id
         11: {
             "Student": [(38, 46), (62, 74), (308, 311)],
@@ -218,7 +217,38 @@ async def add_seed_data(sb: AsyncClient):
             "Accessibility (ADA)": [(2236, 2237), (2257, 2258)],
         }
     }
+
+    # space_id ranges for each floor in Tropicana Parking Garage,
+    # calculated by having claude parse "webapp/data/garage-stalls-TR.json"
+    tropicana_spans = {
+        17: {
+            "Student": [(2337, 2383), (2443, 2488), (2536, 2586), (2589, 2614),
+                        (2642, 2664), (2688, 2733), (2736, 2755)],
+            "Staff": [(2261, 2272), (2283, 2306), (2309, 2336), (2389, 2442),
+                      (2493, 2521), (2529, 2535), (2617, 2641)],
+            "Reserved": [(2273, 2274), (2384, 2388)],
+            "Short Term Paid Parking": [(2665, 2687)],
+            "Accessibility (ADA)": [(2259, 2260), (2275, 2282), (2307, 2308), (2587, 2588),
+                                    (2615, 2616), (2734, 2735), (2756, 2757)],
+            "Electric Vehicle": [(2489, 2492)],
+            "Motorcycle": [(2522, 2528)],
+        },
+        18: {
+            "Student": [(2760, 2775), (2780, 2812), (2817, 3238), (3241, 3293)],
+            "Accessibility (ADA)": [(2758, 2759), (2776, 2779), (2813, 2816), (3239, 3240)],
+        },
+        19: {
+            "Student": [(3296, 3311), (3320, 3780), (3783, 3834)],
+            "Accessibility (ADA)": [(3294, 3295), (3312, 3319), (3781, 3782)],
+        },
+        20: {
+            "Student": [(3837, 3852), (3855, 3886), (3891, 4029), (4032, 4281), (4286, 4392)],
+            "Accessibility (ADA)": [(3835, 3836), (3853, 3854), (3887, 3890), (4030, 4031), (4282, 4285)],
+        }
+    }
     await bulk_upsert_spaces(supabase=sb, spans=cottage_grove_spans)
+    await bulk_upsert_spaces(supabase=sb, spans=tropicana_spans)
+
     print("Finished adding seed data!!!")
 
 
