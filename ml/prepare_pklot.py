@@ -25,6 +25,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from spot_crops import CROP_SIZE, crop_space
+
 ML_DIR = Path(__file__).resolve().parent
 SUBSETS = ("UFPR04", "UFPR05")
 DATE_PATTERN = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -45,21 +47,6 @@ def parse_spaces(xml_path):
         ))
         spaces.append((space.get("id"), space.get("occupied") == "1", box.astype(np.float32)))
     return spaces
-
-
-def crop_space(image, corners, size):
-    """Warp one parking space to a size x size square."""
-    target = np.array([[0, 0], [size, 0], [size, size], [0, size]], dtype=np.float32)
-    matrix = cv2.getPerspectiveTransform(order_corners(corners), target)
-    return cv2.warpPerspective(image, matrix, (size, size))
-
-
-def order_corners(corners):
-    """Order four corners top-left, top-right, bottom-right, bottom-left so the warp is upright."""
-    by_y = corners[np.argsort(corners[:, 1])]
-    top = by_y[:2][np.argsort(by_y[:2, 0])]
-    bottom = by_y[2:][np.argsort(by_y[2:, 0])[::-1]]
-    return np.vstack([top, bottom]).astype(np.float32)
 
 
 def day_of(image_path):
@@ -100,7 +87,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--src", required=True, help="Folder with the extracted PKLot UFPR04 and UFPR05 data")
     parser.add_argument("--out", default=str(ML_DIR / "datasets" / "pklot" / "spots"))
-    parser.add_argument("--size", type=int, default=96, help="Crop size in pixels")
+    parser.add_argument("--size", type=int, default=CROP_SIZE, help="Crop size in pixels")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 

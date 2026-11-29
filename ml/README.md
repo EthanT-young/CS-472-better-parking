@@ -54,13 +54,15 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?conf=0.5&classes=2&cl
 Each camera has a file at `ml/cameras/<camera_id>.json`. The GUI's Regions tab writes it, and you can also edit it by hand. It holds:
 
 - `reference_size`: the `[width, height]` of the frame the layout was drawn on. It's used to draw and edit the layout. Frames of any size work, as long as their aspect ratio matches (within 1%). Any other shape is rejected with `400`.
+- `view`: `"front"` (the default) or `"elevated"`. A front camera counts vehicles with the detector and checks each spot for overlap. An elevated camera has the spot classifier decide each spot's occupancy. The camera's config sets the view, and a request can only check it. A request that names a different view gets a `400`.
+- `detector_imgsz`: optional. The detector runs at the snapshot's own resolution (its longest side, rounded up to a multiple of 32), so nothing is downscaled. Set a number from 128 to 2048 in multiples of 32 to fix the size for this camera instead. Larger sizes are slower but can help on high-resolution cameras. Leave it out or set 0 to match the frame.
 - `rois`: optional regions. A vehicle counts only when the middle of its bottom edge is inside a region. With no regions, every vehicle counts.
 - `spots`: one four-corner polygon per parking stall. Each spot has an `id`, which should match the stall's ID in the database.
 - `occupied_overlap`: how much of a stall a vehicle has to cover before the stall counts as occupied. The default is `0.3`.
 
 Corners are stored as fractions of the frame: `x` runs from 0 at the left edge to 1 at the right, and `y` from 0 at the top to 1 at the bottom. One layout therefore works at any resolution with the same aspect ratio. A 1456×1088 camera and a 1920×1440 camera can share a layout. Every polygon must be convex and inside the frame, and spot IDs must be unique. Files in the older pixel format still load, and the first save rewrites them.
 
-With a `camera_id`, the service returns the count and the spot status, and no detection list:
+With a `camera_id`, the service returns the count and the spot status, and no detection list. The camera's `view` decides how the frame is read. For an elevated camera, the classifier needs `models/elevated_spot_cls.pt` (copy it from the trained run, for example `runs/cls/yolo11l-cls_128/weights/best.pt`). The response includes `count_meaning`, which is `vehicles` for a front camera and `occupied_spots` for an elevated one. It also includes `view`, and for an elevated camera `model` (its name and a short SHA-256 of the weights).
 
 ```bash
 curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?camera_id=tmc-lot"

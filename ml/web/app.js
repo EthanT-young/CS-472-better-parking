@@ -64,12 +64,38 @@ async function openFolder(path, { quiet = false } = {}) {
     Object.assign(state, { folder: data.path, parent: data.parent, dirs: data.dirs, images: data.images });
     $("#path-input").value = data.path;
     storage.set("folder", data.path);
+    renderCrumbs();
     renderFileList();
     return true;
   } catch (err) {
-    if (!quiet) alert(err.message);
+    if (!quiet) $("#file-count").textContent = `Could not open that folder: ${err.message}`;
     return false;
   }
+}
+
+// Clickable path segments above the file list, so any parent folder is one click away
+function renderCrumbs() {
+  const nav = $("#crumbs");
+  nav.replaceChildren();
+  const parts = (state.folder || "").split("/").filter(Boolean);
+  let path = "";  // the server always returns an absolute folder path
+  const root = document.createElement("button");
+  root.textContent = "/";
+  root.title = state.folder;
+  root.addEventListener("click", () => openFolder("/"));
+  nav.append(root);
+  parts.forEach((part, i) => {
+    path += "/" + part;
+    const sep = document.createElement("span");
+    sep.textContent = "›";
+    const crumb = document.createElement("button");
+    crumb.textContent = part;
+    crumb.title = path;  // full path on hover, since long names are cut short
+    const target = path;
+    crumb.addEventListener("click", () => openFolder(target));
+    nav.append(sep, crumb);
+  });
+  nav.scrollLeft = nav.scrollWidth;  // keep the current folder in view on deep paths
 }
 
 function joinPath(folder, name) {
@@ -83,13 +109,14 @@ function visibleImages() {
 
 function renderFileList() {
   const list = $("#file-list");
-  list.innerHTML = "";
+  // Build the rows off-screen first, so a folder with thousands of images renders in one pass
+  const rows = document.createDocumentFragment();
   for (const dir of state.dirs) {
     const li = document.createElement("li");
     li.className = "dir";
     li.textContent = dir;
     li.addEventListener("click", () => openFolder(joinPath(state.folder, dir)));
-    list.appendChild(li);
+    rows.appendChild(li);
   }
   const images = visibleImages();
   for (const name of images) {
@@ -98,9 +125,11 @@ function renderFileList() {
     li.dataset.name = name;
     li.classList.toggle("selected", name === state.selected);
     li.addEventListener("click", () => selectImage(name));
-    list.appendChild(li);
+    rows.appendChild(li);
   }
-  $("#file-count").textContent = `${images.length} of ${state.images.length} images`;
+  list.replaceChildren(rows);
+  const folders = state.dirs.length ? `${state.dirs.length} folder${state.dirs.length === 1 ? "" : "s"} · ` : "";
+  $("#file-count").textContent = `${folders}${images.length} of ${state.images.length} images`;
 }
 
 $("#path-form").addEventListener("submit", (e) => {
@@ -110,10 +139,11 @@ $("#path-form").addEventListener("submit", (e) => {
 $("#up-btn").addEventListener("click", () => state.parent && openFolder(state.parent));
 $("#filter-input").addEventListener("input", renderFileList);
 
-// Arrow keys move through the image list when not typing in a field
+// Arrow keys move through the image list, and Backspace goes up a folder, when not typing in a field
 document.addEventListener("keydown", (e) => {
   if (!$("#view-predict").classList.contains("active")) return;
   if (e.target.matches("input:not([type=checkbox]):not([type=range]), select")) return;
+  if (e.key === "Backspace" && state.parent) { e.preventDefault(); openFolder(state.parent); return; }
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
   const images = visibleImages();
   if (!images.length) return;
@@ -244,8 +274,12 @@ function refilter() {
 // Camera line for the result bar: vehicles inside the regions and spot counts
 function cameraSummary(shown) {
   if (!state.camera) return "";
-  const inRoi = shown.filter((d) => d.in_roi).length;
   const { spots_total: total, occupied, free, unknown } = state.camera;
+  if (state.camera.view === "elevated") {
+    return `${state.camera.camera_id} (elevated): ${occupied} of ${total} spots occupied, ${free} free` +
+      (unknown ? `, ${unknown} outside regions` : "");
+  }
+  const inRoi = shown.filter((d) => d.in_roi).length;
   const parts = [`${state.camera.camera_id}: ${inRoi} inside regions`];
   if (total) {
     const unknownText = unknown ? `, ${unknown} outside regions` : "";
@@ -325,10 +359,28 @@ function drawCameraLayout(context, scale, offsetX, offsetY) {
   for (const spot of state.camera.spots) {
     // Grey when the spot is outside every region, so its status is unknown
     const color = spot.occupied === null ? "#9ca3af" : spot.occupied ? "#ef4444" : "#22c55e";
+    if (spot.occupied === true) {
+      // Solid translucent fill, so each occupied call reads as a box on the image
+      context.beginPath();
+      spot.corners.forEach((point, i) => {
+        const [x, y] = toCanvas(point);
+        if (i === 0) context.moveTo(x, y); else context.lineTo(x, y);
+      });
+      context.closePath();
+      context.fillStyle = "rgba(239, 68, 68, 0.28)";
+      context.fill();
+    }
     outline(spot.corners, color, [8, 5]);
-    const [x, y] = toCanvas(spot.corners[0]);
+    // Label at the stall's centre, with its confidence when the classifier gave one
+    const cx = spot.corners.reduce((sum, p) => sum + p[0], 0) / 4;
+    const cy = spot.corners.reduce((sum, p) => sum + p[1], 0) / 4;
+    const [x, y] = toCanvas([cx, cy]);
+    const text = spot.confidence == null ? String(spot.spot_id) : `${spot.spot_id} ${Math.round(spot.confidence * 100)}%`;
+    const width = context.measureText(text).width + 8;
+    context.fillStyle = "rgba(0, 0, 0, 0.6)";
+    context.fillRect(x - width / 2, y - 9, width, 18);
     context.fillStyle = color;
-    context.fillText(String(spot.spot_id), x + 4, y + 4);
+    context.fillText(text, x - width / 2 + 4, y - 7);
   }
 }
 
@@ -409,6 +461,8 @@ const roiState = {
   regions: [],           // [{name, corners}]
   drag: null,            // {x1, y1, x2, y2} while the pointer is down
   points: [],            // corners clicked so far for an angled region (up to 4)
+  exists: false,         // whether the loaded camera has a config file yet
+  pendingView: null,     // view chosen for a new camera, saved with its first layout
 };
 const ROI_COLORS = ["#22c55e", "#3b82f6", "#f59e0b", "#ef4444", "#a855f7"];
 
@@ -575,6 +629,14 @@ async function loadCamera() {
     renderRegionList();
     renderRegions();
     updateRoiControls();
+    const viewSelect = $("#cam-view-select");
+    viewSelect.value = cam.view || "front";
+    viewSelect.disabled = false;
+    roiState.exists = cam.exists;
+    roiState.pendingView = null;
+    const sizeInput = $("#cam-imgsz-input");
+    sizeInput.value = cam.detector_imgsz || 0;  // 0 runs at the frame's own resolution
+    sizeInput.disabled = !cam.exists;
     setRoiStatus(cam.exists
       ? `Loaded ${cam.spots.length} spot(s) and ${cam.rois.length} region(s).`
       : "New camera. Saving will create its config file.");
@@ -627,8 +689,10 @@ async function saveRegions() {
   try {
     const res = await api(`/api/cameras/${encodeURIComponent(roiState.camera)}/rois`, {
       method: "PUT",
-      body: { image_size: [img.naturalWidth, img.naturalHeight], rois },
+      body: { image_size: [img.naturalWidth, img.naturalHeight], rois, view: roiState.pendingView },
     });
+    roiState.exists = true;
+    roiState.pendingView = null;
     setRoiStatus(`Saved ${res.rois.length} region(s) to ${res.camera_id}.`);
   } catch (err) {
     setRoiStatus(`Not saved: ${err.message}`, true);
@@ -644,8 +708,10 @@ async function saveSpots() {
   try {
     const res = await api(`/api/cameras/${encodeURIComponent(roiState.camera)}/spots`, {
       method: "PUT",
-      body: { image_size: [img.naturalWidth, img.naturalHeight], spots },
+      body: { image_size: [img.naturalWidth, img.naturalHeight], spots, view: roiState.pendingView },
     });
+    roiState.exists = true;
+    roiState.pendingView = null;
     setRoiStatus(`Saved ${res.spots.length} spot(s) to ${res.camera_id}.`);
   } catch (err) {
     setRoiStatus(`Not saved: ${err.message}`, true);
@@ -740,6 +806,31 @@ document.addEventListener("keydown", (event) => {
 });
 
 $("#cam-load-btn").addEventListener("click", loadCamera);
+// Saves the view and the detector size for the loaded camera
+async function saveSettings(changed) {
+  const id = $("#cam-input").value.trim();
+  const body = {
+    view: $("#cam-view-select").value,
+    detector_imgsz: Number($("#cam-imgsz-input").value),
+  };
+  try {
+    await api(`/api/cameras/${encodeURIComponent(id)}/settings`, { method: "PUT", body });
+    setRoiStatus(`${changed} saved for ${id}.`);
+  } catch (err) {
+    setRoiStatus(`Settings not saved: ${err.message}`, true);
+  }
+}
+
+$("#cam-view-select").addEventListener("change", (event) => {
+  if (!roiState.exists) {
+    // A new camera has no file yet, so the view is saved with its first layout
+    roiState.pendingView = event.target.value;
+    setRoiStatus(`View set to ${event.target.value}. It is saved with the camera's first layout.`);
+    return;
+  }
+  saveSettings("View");
+});
+$("#cam-imgsz-input").addEventListener("change", () => saveSettings("Detector size"));
 $("#cam-input").addEventListener("keydown", (event) => { if (event.key === "Enter") loadCamera(); });
 $("#use-image-btn").addEventListener("click", useSelectedImage);
 $("#mode-region-btn").addEventListener("click", () => setRoiMode("region"));

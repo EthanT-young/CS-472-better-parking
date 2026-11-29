@@ -45,6 +45,13 @@ ML_DIR = Path(__file__).resolve().parent
 CAMERA_DIR = ML_DIR / "cameras"
 DEFAULT_OVERLAP = 0.3
 CAMERA_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+# "front": a camera at street or garage height. Counts vehicles with the detector.
+# "elevated": a camera mounted high above the lot. Classifies each spot's occupancy directly.
+VIEWS = ("front", "elevated")
+# The detector runs at the frame's own resolution by default. A camera can set detector_imgsz to
+# a fixed size (a multiple of 32, from MIN_IMGSZ to MAX_IMGSZ) to trade speed for detail.
+MIN_IMGSZ = 128
+MAX_IMGSZ = 2048
 ASPECT_TOLERANCE = 0.01  # frames may differ from the layout's aspect ratio by at most 1%
 EDGE_TOLERANCE = 1e-6
 
@@ -101,6 +108,14 @@ def _parse(camera_id, config):
     overlap = float(config.get("occupied_overlap", DEFAULT_OVERLAP))
     if not 0 < overlap <= 1:
         raise ValueError("occupied_overlap must be greater than 0 and at most 1")
+    view = config.get("view", "front")
+    if view not in VIEWS:
+        raise ValueError(f"view must be one of {', '.join(VIEWS)}, not {view!r}")
+    imgsz = config.get("detector_imgsz")  # None means match the frame's resolution
+    if imgsz is not None:
+        imgsz = int(imgsz)
+        if not (MIN_IMGSZ <= imgsz <= MAX_IMGSZ and imgsz % 32 == 0):
+            raise ValueError(f"detector_imgsz must be a multiple of 32 from {MIN_IMGSZ} to {MAX_IMGSZ}, not {imgsz}")
 
     spots = []
     seen_ids = set()
@@ -121,6 +136,8 @@ def _parse(camera_id, config):
     return {
         "camera_id": camera_id,
         "reference_size": (width, height),
+        "view": view,
+        "detector_imgsz": imgsz,
         "occupied_overlap": overlap,
         "spots": spots,
         "rois": rois,
@@ -191,17 +208,17 @@ def _fractions_from_pixels(corners, label, width, height):
     return np.round(fractions, 6).tolist()
 
 
-def save_rois(camera_id, image_size, rois):
+def save_rois(camera_id, image_size, rois, view=None):
     """Replace a camera's ROIs and keep its spots. Creates the file if the camera is new."""
-    return save_layout(camera_id, image_size, rois=rois)
+    return save_layout(camera_id, image_size, rois=rois, view=view)
 
 
-def save_spots(camera_id, image_size, spots):
+def save_spots(camera_id, image_size, spots, view=None):
     """Replace a camera's spots and keep its ROIs. Creates the file if the camera is new."""
-    return save_layout(camera_id, image_size, spots=spots)
+    return save_layout(camera_id, image_size, spots=spots, view=view)
 
 
-def save_layout(camera_id, image_size, spots=None, rois=None):
+def save_layout(camera_id, image_size, spots=None, rois=None, view=None):
     """
     Write a camera's spots and/or ROIs. A list left as None keeps what is already saved.
 
@@ -241,6 +258,8 @@ def save_layout(camera_id, image_size, spots=None, rois=None):
     config = {
         "coordinates": "normalized",
         "reference_size": list(existing["reference_size"]) if existing else [width, height],
+        "view": view if view is not None else (existing["view"] if existing else "front"),
+        "detector_imgsz": existing.get("detector_imgsz") if existing else None,
         "occupied_overlap": existing["occupied_overlap"] if existing else DEFAULT_OVERLAP,
         "spots": spots_out,
         "rois": rois_out,
@@ -253,6 +272,35 @@ def save_layout(camera_id, image_size, spots=None, rois=None):
     tmp.write_text(json.dumps(config, indent=2) + "\n")
     os.replace(tmp, path)
     return camera
+
+
+def set_settings(camera_id, view=None, detector_imgsz=None):
+    """
+    Change a camera's view and/or detector input size. Leave a setting as None to keep it.
+    The camera must already have a config file.
+    """
+    _check_camera_id(camera_id)
+    if view is not None and view not in VIEWS:
+        raise ValueError(f"view must be one of {', '.join(VIEWS)}, not {view!r}")
+    raw = read_raw(camera_id)
+    if raw is None:
+        raise FileNotFoundError(f"No config for camera {camera_id!r}")
+    config = dict(raw)
+    if view is not None:
+        config["view"] = view
+    if detector_imgsz is not None:
+        config["detector_imgsz"] = int(detector_imgsz) or None  # 0 means match the frame's resolution
+    # Keep the file's own format, and check the result before writing it
+    _parse(camera_id, config)
+    path = CAMERA_DIR / f"{camera_id}.json"
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(config, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def spot_visible(camera, polygon):
+    """True when a spot's centre is inside a region, or when the camera has no regions."""
+    return not camera["rois"] or _inside_any_roi(camera, polygon.mean(axis=0))
 
 
 def _inside_any_roi(camera, point):
@@ -325,3 +373,13 @@ def camera_summary(camera, detections):
         "unknown": unknown,
         "free": len(spots) - occupied - unknown,
     }
+
+
+def detector_size(width, height, override=None):
+    """
+    The side length the detector runs at for a frame. With no override, that's the frame's own
+    longest side, rounded up to a multiple of 32, so nothing is downscaled.
+    """
+    if override is not None:
+        return override
+    return -(-max(width, height) // 32) * 32

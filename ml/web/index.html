@@ -25,6 +25,7 @@
         <input id="path-input" spellcheck="false" placeholder="Folder path">
         <button type="submit">Go</button>
       </form>
+      <nav id="crumbs" class="crumbs" aria-label="Current folder"></nav>
       <input id="filter-input" type="search" placeholder="Filter images…">
       <ul id="file-list" class="file-list" tabindex="0"></ul>
       <div id="file-count" class="muted">—</div>
@@ -110,6 +111,15 @@
         <input id="cam-input" spellcheck="false" placeholder="garage-1">
       </label>
       <button id="cam-load-btn" type="button">Load camera</button>
+      <label class="field">View
+        <select id="cam-view-select" disabled>
+          <option value="front">Front (counts vehicles)</option>
+          <option value="elevated">Elevated (classifies spots)</option>
+        </select>
+      </label>
+      <label class="field" title="0 runs at the frame's own resolution. Otherwise a fixed size, a multiple of 32.">Detector size (0 = frame's own)
+        <input id="cam-imgsz-input" type="number" min="0" max="2048" step="32" value="0" disabled>
+      </label>
       <button id="use-image-btn" type="button">Use image selected in Predict</button>
       <div id="cam-image" class="muted">No image loaded</div>
       <ul id="roi-list" class="roi-list"></ul>

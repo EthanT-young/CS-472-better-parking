@@ -105,6 +105,7 @@ nav { display: flex; }
 
 .file-list {
   flex: 1;
+  min-height: 160px;
   overflow-y: auto;
   list-style: none;
   margin: 0;
@@ -123,6 +124,15 @@ nav { display: flex; }
 .file-list li:hover { background: var(--hover); }
 .file-list li.dir { color: var(--muted); }
 .file-list li.dir::before { content: "📁 "; }
+/* One scrollable row, so a deep path stays a single line and the file list keeps its height */
+.crumbs { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; font-size: 12px;
+          overflow-x: auto; flex-shrink: 0; white-space: nowrap; scrollbar-width: thin; }
+.crumbs button { flex: 0 0 auto; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                  min-height: 0; line-height: 1.4; padding: 1px 4px; border: none; border-radius: 4px;
+                  background: none; color: var(--muted); font-size: 12px; }
+.crumbs span { flex: 0 0 auto; }
+.crumbs button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.crumbs span { color: var(--muted); }
 .file-list li.selected { background: var(--selected); }
 
 /* Predict: main */

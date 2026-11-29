@@ -87,10 +87,14 @@ class PredictRequest(BaseModel):
     conf: float = 0.5
 
 
-def run_detector(path, model, classes, conf):
-    """Run a model on an image in the project. Returns (detections, width, height)."""
+def run_detector(path, model, classes, conf, imgsz_override=None):
+    """
+    Run a model on an image in the project. Returns (detections, width, height). The detector runs
+    at the image's own resolution unless imgsz_override is given.
+    """
     from predict import ParkingDetector  # deferred: importing ultralytics is slow
     import cv2
+    from camera_config import detector_size
 
     image_path = resolve(path)
     model_path = resolve(model)
@@ -99,6 +103,8 @@ def run_detector(path, model, classes, conf):
     if not model_path.is_file():
         raise HTTPException(404, f"Model not found: {model_path}")
 
+    height, width = cv2.imread(str(image_path)).shape[:2]
+    imgsz = detector_size(width, height, imgsz_override)
     with _detector_lock:
         # One detector per weights file (classes are passed per call). Reload if the file
         # changed, e.g. a training run saved new weights over it.
@@ -107,9 +113,7 @@ def run_detector(path, model, classes, conf):
         if key not in _detectors or _detectors[key][0] != mtime:
             _detectors[key] = (mtime, ParkingDetector(key))
         detector = _detectors[key][1]
-        detections = detector.get_detections(str(image_path), min_confidence=conf, classes=classes)
-
-    height, width = cv2.imread(str(image_path)).shape[:2]
+        detections = detector.get_detections(str(image_path), min_confidence=conf, classes=classes, imgsz=imgsz)
     return detections, width, height
 
 
@@ -125,12 +129,17 @@ class CameraCheckRequest(PredictRequest):
 
 @app.post("/api/camera-check")
 def camera_check(req: CameraCheckRequest):
-    """Same logic as serve.py's /predict with camera_id, plus the camera's layout for drawing."""
-    from camera_config import CameraConfigError, camera_summary, for_frame, load_camera
+    """
+    The same result as serve.py's /predict with camera_id (from camera_inference), plus the layout
+    and boxes the Predict tab draws. Setup-only tool: nothing here changes the stored layout.
+    """
+    import cv2
+    from camera_config import CameraConfigError, load_camera
+    from camera_config import detector_size
+    from camera_inference import elevated_result, front_result, get_classifier, prepare
 
-    detections, width, height = run_detector(req.path, req.model, req.classes, req.conf)
     try:
-        camera = for_frame(load_camera(req.camera_id), width, height)
+        config = load_camera(req.camera_id)
     except FileNotFoundError as error:
         raise HTTPException(404, str(error))
     except ValueError as error:
@@ -138,25 +147,55 @@ def camera_check(req: CameraCheckRequest):
     except CameraConfigError as error:
         raise HTTPException(500, str(error))
 
-    summary = camera_summary(camera, detections)
-    for detection, inside in zip(detections, summary["flags"]):
+    image_path = resolve(req.path)
+    if not image_path.is_file():
+        raise HTTPException(404, f"Image not found: {image_path}")
+    img = cv2.imread(str(image_path))
+    if img is None:
+        raise HTTPException(400, "Could not decode image")
+    height, width = img.shape[:2]
+    try:
+        camera = prepare(config, width, height)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+
+    if config["view"] == "elevated":
+        try:
+            classifier = get_classifier()
+        except FileNotFoundError as error:
+            raise HTTPException(500, str(error))
+        response, spots = elevated_result(camera["camera_id"], classifier, camera, img)
+        detections, flags = [], []
+        spot_extras = [{"confidence": s["score"]} for s in response["spots"]]
+    else:
+        detections, _, _ = run_detector(req.path, req.model, req.classes, req.conf,
+                                        imgsz_override=config["detector_imgsz"])
+        response, summary = front_result(camera["camera_id"], camera, detections,
+                                         detector_size(width, height, config["detector_imgsz"]), 0.0,
+                                         Path(req.model).stem)
+        flags = summary["flags"]
+        spot_extras = [{"overlap": s["score"]} for s in response["spots"]]
+
+    for detection, inside in zip(detections, flags):
         detection["in_roi"] = inside
-    in_rois = summary["in_rois"]
     return {
         "detections": detections,
-        "count": len(in_rois),
+        "count": response["count"],
+        "count_meaning": response["count_meaning"],
         "camera": {
             "camera_id": camera["camera_id"],
+            "view": response["view"],
+            "model": response["model"],
             "image_size": [width, height],
-            "vehicles_in_rois": len(in_rois),
-            "spots_total": len(summary["spots"]),
-            "occupied": summary["occupied"],
-            "unknown": summary["unknown"],
-            "free": summary["free"],
+            "occupied": response["occupied"],
+            "free": response["free"],
+            "unknown": response["unknown"],
+            "spots_total": len(response["spots"]),
+            "vehicles_in_rois": response["count"] if response["view"] == "front" else len(detections),
             "rois": [{"name": r["name"], "corners": r["polygon"].tolist()} for r in camera["rois"]],
             "spots": [
-                {**s, "corners": spot["polygon"].tolist()}
-                for s, spot in zip(summary["spots"], camera["spots"])
+                {**s, **extra, "corners": spot["polygon"].tolist()}
+                for s, extra, spot in zip(response["spots"], spot_extras, camera["spots"])
             ],
         },
     }
@@ -166,7 +205,8 @@ def camera_check(req: CameraCheckRequest):
 
 class RoisRequest(BaseModel):
     image_size: list[int]  # [width, height] of the image the regions were drawn on
-    rois: list[dict]       # [{"name": str, "corners": [[x, y] x 4]}]
+    rois: list[dict]
+    view: str | None = None  # set when a new camera's first save creates its file       # [{"name": str, "corners": [[x, y] x 4]}]
 
 
 @app.get("/api/cameras/{camera_id}")
@@ -185,6 +225,8 @@ def get_camera(camera_id: str):
     return {
         "camera_id": camera_id,
         "exists": True,
+        "view": camera["view"],
+        "detector_imgsz": camera["detector_imgsz"],
         "image_size": list(camera["reference_size"]),
         "spots": [{"id": s["spot_id"], "corners": s["polygon"].tolist()} for s in camera["spots"]],
         "rois": [{"name": r["name"], "corners": r["polygon"].tolist()} for r in camera["rois"]],
@@ -198,7 +240,7 @@ def put_rois(camera_id: str, req: RoisRequest):
     if len(req.image_size) != 2:
         raise HTTPException(400, "image_size must be [width, height]")
     try:
-        camera = save_rois(camera_id, req.image_size, req.rois)
+        camera = save_rois(camera_id, req.image_size, req.rois, view=req.view)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(400, f"Invalid regions: {error}")
     except CameraConfigError as error:
@@ -208,7 +250,8 @@ def put_rois(camera_id: str, req: RoisRequest):
 
 class SpotsRequest(BaseModel):
     image_size: list[int]  # [width, height] of the image the spots were drawn on
-    spots: list[dict]      # [{"id": int, "corners": [[x, y] x 4]}]
+    spots: list[dict]
+    view: str | None = None  # set when a new camera's first save creates its file      # [{"id": int, "corners": [[x, y] x 4]}]
 
 
 @app.put("/api/cameras/{camera_id}/spots")
@@ -218,12 +261,32 @@ def put_spots(camera_id: str, req: SpotsRequest):
     if len(req.image_size) != 2:
         raise HTTPException(400, "image_size must be [width, height]")
     try:
-        camera = save_spots(camera_id, req.image_size, req.spots)
+        camera = save_spots(camera_id, req.image_size, req.spots, view=req.view)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(400, f"Invalid spots: {error}")
     except CameraConfigError as error:
         raise HTTPException(500, str(error))
     return {"camera_id": camera_id, "spots": [s["spot_id"] for s in camera["spots"]]}
+
+
+class SettingsRequest(BaseModel):
+    view: str | None = None           # "front" or "elevated"; None keeps the current value
+    detector_imgsz: int | None = None  # multiple of 32, 128 to 2048; None keeps the current value
+
+
+@app.put("/api/cameras/{camera_id}/settings")
+def put_settings(camera_id: str, req: SettingsRequest):
+    from camera_config import CameraConfigError, set_settings
+
+    try:
+        set_settings(camera_id, view=req.view, detector_imgsz=req.detector_imgsz)
+    except FileNotFoundError as error:
+        raise HTTPException(404, str(error))
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(400, f"Invalid settings: {error}")
+    except CameraConfigError as error:
+        raise HTTPException(500, str(error))
+    return {"camera_id": camera_id, "view": req.view, "detector_imgsz": req.detector_imgsz}
 
 
 # --- Training / testing jobs ---
