@@ -9,6 +9,9 @@ Serves the frontend in web/ and a small JSON API:
   GET  /api/image          serve an image file
   GET  /api/models         list available .pt weights
   POST /api/predict        run the detector on an image, returns detections as JSON
+  POST /api/camera-check   the camera result for an image, with layout and boxes for drawing
+  PUT  /api/cameras/{id}/spots     replace a camera's spots
+  PUT  /api/cameras/{id}/settings  set a camera's view and detector size
   GET  /api/cameras/{id}   a camera's spots and regions of interest (ROIs)
   PUT  /api/cameras/{id}/rois  replace a camera's ROIs (keeps its spots)
   POST /api/jobs/{name}    start train.py / test.py
@@ -28,8 +31,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .paths import ML_DIR, WEB_DIR
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+from .paths import IMAGE_EXTS, ML_DIR, WEB_DIR
 
 app = FastAPI(title="Parking Model GUI")
 
@@ -134,9 +136,8 @@ def camera_check(req: CameraCheckRequest):
     and boxes the Predict tab draws. Setup-only tool: nothing here changes the stored layout.
     """
     import cv2
-    from .camera_config import CameraConfigError, load_camera
-    from .camera_config import detector_size
-    from .camera_inference import elevated_result, front_result, get_classifier, prepare
+    from .camera_config import CameraConfigError, detector_size, for_frame, load_camera
+    from .camera_inference import elevated_result, front_result
 
     try:
         config = load_camera(req.camera_id)
@@ -155,16 +156,15 @@ def camera_check(req: CameraCheckRequest):
         raise HTTPException(400, "Could not decode image")
     height, width = img.shape[:2]
     try:
-        camera = prepare(config, width, height)
+        camera = for_frame(config, width, height)
     except ValueError as error:
         raise HTTPException(400, str(error))
 
     if config["view"] == "elevated":
         try:
-            classifier = get_classifier()
+            response = elevated_result(camera["camera_id"], camera, img)
         except FileNotFoundError as error:
             raise HTTPException(500, str(error))
-        response, spots = elevated_result(camera["camera_id"], classifier, camera, img)
         detections, flags = [], []
         spot_extras = [{"confidence": s["score"]} for s in response["spots"]]
     else:
@@ -235,12 +235,12 @@ def get_camera(camera_id: str):
 
 @app.put("/api/cameras/{camera_id}/rois")
 def put_rois(camera_id: str, req: RoisRequest):
-    from .camera_config import CameraConfigError, save_rois
+    from .camera_config import CameraConfigError, save_layout
 
     if len(req.image_size) != 2:
         raise HTTPException(400, "image_size must be [width, height]")
     try:
-        camera = save_rois(camera_id, req.image_size, req.rois, view=req.view)
+        camera = save_layout(camera_id, req.image_size, rois=req.rois, view=req.view)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(400, f"Invalid regions: {error}")
     except CameraConfigError as error:
@@ -256,12 +256,12 @@ class SpotsRequest(BaseModel):
 
 @app.put("/api/cameras/{camera_id}/spots")
 def put_spots(camera_id: str, req: SpotsRequest):
-    from .camera_config import CameraConfigError, save_spots
+    from .camera_config import CameraConfigError, save_layout
 
     if len(req.image_size) != 2:
         raise HTTPException(400, "image_size must be [width, height]")
     try:
-        camera = save_spots(camera_id, req.image_size, req.spots, view=req.view)
+        camera = save_layout(camera_id, req.image_size, spots=req.spots, view=req.view)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(400, f"Invalid spots: {error}")
     except CameraConfigError as error:

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 from pathlib import Path
-import torch
 from ultralytics import YOLO
 
 from parking.paths import DEFAULT_DETECTOR, RUNS_DIR
@@ -9,19 +8,8 @@ from parking.paths import DEFAULT_DETECTOR, RUNS_DIR
 MODEL_PATH = DEFAULT_DETECTOR
 VAL_RUNS = RUNS_DIR / "val"
 
-def get_best_device():
-    if torch.cuda.is_available():
-        gpu_name = torch.cuda.get_device_name(0)
-        print(f"GPU Detected: {gpu_name}")
-        return "0"
-    else:
-        print("No GPU detected, falling back to CPU.")
-        return "cpu"
-
 def test_model(model_path, data, split, imgsz, conf):
     print(f"\n--- Testing Model: {model_path} ---")
-
-    device = get_best_device()
 
     # Load the model to test
     model = YOLO(model_path)
@@ -34,7 +22,6 @@ def test_model(model_path, data, split, imgsz, conf):
         split=split,
         imgsz=imgsz,
         conf=conf,
-        device=device,
         project=str(VAL_RUNS),
         name=name,
         exist_ok=True,

@@ -36,8 +36,6 @@ covers at least occupied_overlap (0 < value <= 1) of the spot's area.
 import json
 import os
 import re
-from pathlib import Path
-
 import cv2
 import numpy as np
 
@@ -208,16 +206,6 @@ def _fractions_from_pixels(corners, label, width, height):
     return np.round(fractions, 6).tolist()
 
 
-def save_rois(camera_id, image_size, rois, view=None):
-    """Replace a camera's ROIs and keep its spots. Creates the file if the camera is new."""
-    return save_layout(camera_id, image_size, rois=rois, view=view)
-
-
-def save_spots(camera_id, image_size, spots, view=None):
-    """Replace a camera's spots and keep its ROIs. Creates the file if the camera is new."""
-    return save_layout(camera_id, image_size, spots=spots, view=view)
-
-
 def save_layout(camera_id, image_size, spots=None, rois=None, view=None):
     """
     Write a camera's spots and/or ROIs. A list left as None keeps what is already saved.
@@ -359,17 +347,7 @@ def camera_summary(camera, detections):
     camera must already be in pixels for this frame (see for_frame)."""
     flags = in_roi_flags(camera, detections)
     in_rois = [d for d, inside in zip(detections, flags) if inside]
-    spots = spot_status(camera, in_rois)
-    occupied = sum(1 for s in spots if s["occupied"] is True)
-    unknown = sum(1 for s in spots if s["occupied"] is None)
-    return {
-        "flags": flags,
-        "in_rois": in_rois,
-        "spots": spots,
-        "occupied": occupied,
-        "unknown": unknown,
-        "free": len(spots) - occupied - unknown,
-    }
+    return {"flags": flags, "in_rois": in_rois, "spots": spot_status(camera, in_rois)}
 
 
 def detector_size(width, height, override=None):

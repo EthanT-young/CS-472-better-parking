@@ -95,7 +95,6 @@ def download_model():
         urllib.request.urlretrieve(url, str(OUTPUT_PATH), reporthook=download_progress)
         print() # Move to the next line after the progress bar completes
         
-        size_mb = OUTPUT_PATH.stat().st_size / (1024 * 1024)
         print(f"✓ Model successfully saved to {OUTPUT_PATH}")
         
     except Exception as e:

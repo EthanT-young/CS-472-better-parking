@@ -21,7 +21,14 @@ python scripts/updateModel.py
 
 If you have an NVIDIA GPU, install a CUDA build of torch from pytorch.org before step 2. Without a GPU the code still runs on the CPU, only more slowly.
 
-Elevated cameras also need the classifier weights in `models/elevated_spot_cls.pt`. Until those are published, elevated cameras return an error.
+Elevated cameras also need the classifier weights. They are published on the `elevated-finetuned` GitHub release. From the `ml/` folder, run:
+
+```bash
+curl -L -o models/elevated_spot_cls.pt \
+  https://github.com/EthanT-young/CS-472-better-parking/releases/download/elevated-finetuned/elevated_spot_cls.pt
+```
+
+The file's SHA-256 starts with `cdbba92d65da`. The service reports this value in `/health` and in elevated responses, so you can confirm you have the right file.
 
 ## Quick Start
 
@@ -53,6 +60,38 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?conf=0.5&classes=2&cl
 
 `bbox` and `center` are pixel coordinates in the uploaded image. Unreadable images return `400`, and images over 20 MB return `413`.
 
+### Running the service with the backend
+
+The backend sends each snapshot to the service over HTTP. Where the two run decides the address and how much network setup you need.
+
+**Both on one machine.** This is the simplest setup. Start the service and keep the default address, which only accepts connections from the same machine:
+
+```bash
+cd ml/
+python -m parking.serve        # listens on 127.0.0.1:8001
+```
+
+The backend calls `http://127.0.0.1:8001`. Don't use `--host 0.0.0.0` here, since that would open the service to the whole network.
+
+Three things to keep in mind on a shared machine:
+- The service has no login. Any program on the machine can call it.
+- It handles one request at a time, so many cameras sending at once will queue.
+- The detector and the classifier both stay loaded on the GPU, so the backend shares GPU memory with the service.
+
+**Backend and service on separate machines.** Start the service listening on the network, and point the backend at the service machine's address:
+
+```bash
+cd ml/
+python -m parking.serve --host 0.0.0.0 --port 8001
+```
+
+From the backend, use `http://<service-machine-ip>:8001`. Then:
+- Allow port 8001 through the service machine's firewall, and only from the backend's address.
+- Keep the two machines on a private network. Don't expose the port to the internet, because the service has no login.
+- Check the connection with `GET /health` from the backend before sending snapshots.
+
+**Either way,** the service must be started from the `ml/` folder, using `python -m parking.serve`. The model and camera files are found from the code's own location, so they load correctly whichever process starts the service.
+
 ### Cameras, regions, and spots
 
 Each camera has a file at `ml/cameras/<camera_id>.json`. The GUI's Regions tab writes it, and you can also edit it by hand. It holds:
@@ -66,7 +105,7 @@ Each camera has a file at `ml/cameras/<camera_id>.json`. The GUI's Regions tab w
 
 Corners are stored as fractions of the frame: `x` runs from 0 at the left edge to 1 at the right, and `y` from 0 at the top to 1 at the bottom. One layout therefore works at any resolution with the same aspect ratio. A 1456×1088 camera and a 1920×1440 camera can share a layout. Every polygon must be convex and inside the frame, and spot IDs must be unique. Files in the older pixel format still load, and the first save rewrites them.
 
-With a `camera_id`, the service returns the count and the spot status, and no detection list. The camera's `view` decides how the frame is read. For an elevated camera, the classifier needs `models/elevated_spot_cls.pt` (copy it from the trained run, for example `runs/cls/yolo11l-cls_128/weights/best.pt`). The response includes `count_meaning`, which is `vehicles` for a front camera and `occupied_spots` for an elevated one. It also includes `view`, and for an elevated camera `model` (its name and a short SHA-256 of the weights).
+With a `camera_id`, the service returns the count and the spot status, with no detection list. The camera's `view` decides how the frame is read. Elevated cameras need the classifier weights from the Setup section. Each response includes `count_meaning`, which is `vehicles` for a front camera and `occupied_spots` for an elevated camera, plus `view` and `model`.
 
 ```bash
 curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?camera_id=tmc-lot"
@@ -74,19 +113,27 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?camera_id=tmc-lot"
 
 ```json
 {
-  "count": 6, "camera_id": "tmc-lot", "inference_ms": 219.2,
-  "occupied": 6, "free": 2, "unknown": 0,
+  "count": 6,
+  "count_meaning": "vehicles",
+  "camera_id": "tmc-lot",
+  "view": "front",
+  "model": {"name": "parking_detector", "detector_imgsz": 1536},
+  "inference_ms": 219.2,
+  "occupied": 6,
+  "free": 2,
+  "unknown": 0,
   "spots": [
-    {"spot_id": 1, "occupied": true,  "overlap": 0.992},
-    {"spot_id": 2, "occupied": false, "overlap": 0.265}
+    {"spot_id": 1, "occupied": true,  "method": "overlap", "score": 0.992},
+    {"spot_id": 2, "occupied": false, "method": "overlap", "score": 0.265}
   ]
 }
 ```
 
-- `count` is the number of vehicles inside the camera's regions.
-- A spot is occupied when a vehicle covers at least `occupied_overlap` of it.
-- `occupied` is `null` for a spot outside every region. That spot is unknown, not free, so it isn't counted in `free`.
-- `overlap` is the largest share of the spot covered by one vehicle. Use it to see how close a spot was to the threshold.
+- `count` is the number of vehicles inside the camera's regions for a front camera. For an elevated camera it is the number of occupied spots.
+- On a front camera, a spot is occupied when a vehicle covers at least `occupied_overlap` of it. The default is `0.3`.
+- `method` is `overlap` for front cameras and `classifier` for elevated cameras.
+- `score` is the largest share of the spot covered by one vehicle (front), or the classifier's confidence (elevated).
+- `occupied` is `null` when a spot lies outside every region. On an elevated camera, it is also `null` when the classifier's confidence is below 70%. A `null` spot is unknown, so it is not counted in `free`.
 
 Regions and spots are drawn in the Regions tab. Use **Regions** or **Spots** to choose what a drag or click adds. A drag makes a rectangle, and four clicks make an angled shape.
 
@@ -309,9 +356,9 @@ for section, spots in [("section_a.jpg", 20), ("section_b.jpg", 35)]:
 
 ## Spot classifier (PKLot)
 
-Elevated cameras use a classifier that decides whether each parking space is occupied or empty. It was trained on the PKLot dataset (UFPR04 and UFPR05). The trained weights ship as `models/elevated_spot_cls.pt`, so you don't need to retrain it. The training scripts and the PKLot data were removed from this repository.
+Elevated cameras use a classifier that decides whether each parking space is occupied or empty. It was trained on the PKLot dataset (UFPR04 and UFPR05). The weights are on the `elevated-finetuned` release (see Setup). The training scripts and the PKLot data are not in this repository.
 
-The training results are kept in `runs/cls/` (each run has `metrics.json` with accuracy, F1, and the confusion matrix, overall and per lot and weather). Test accuracy at 128-pixel crops and 10 epochs:
+Test accuracy at 128-pixel crops and 10 epochs:
 
 | Model | Mixed split (both lots) | Trained on UFPR04, tested on UFPR05 | Trained on UFPR05, tested on UFPR04 |
 |---|---|---|---|
@@ -319,7 +366,7 @@ The training results are kept in `runs/cls/` (each run has `metrics.json` with a
 | YOLO11m-cls | 99.91% | 99.31% | 94.68% |
 | ResNet-18 | 99.87% | 98.46% | 86.28% |
 
-The mixed split is the easiest case, since the test days come from lots the model has already seen. The cross-lot columns are a better guide to how a model will do on a new camera. YOLO11l-cls was the most accurate in both cross-lot directions, which is why it's the deployed model. The model weights are git-ignored, so they're shared separately (for example, as a release asset).
+The mixed split is the easiest case, because the test days come from lots the model saw during training. The cross-lot columns are a better guide for a new camera. YOLO11l-cls was the most accurate in both cross-lot directions, so it is the deployed model.
 
 ### Dataset credit and terms
 
@@ -331,8 +378,8 @@ The dataset itself is obtained on request from the [UFPR parking-lot database pa
 
 ## Troubleshooting
 
-**"Model file not found"** — Run `python scripts/updateModel.py` first to get the latest model.
+**"Model file not found":** run `python scripts/updateModel.py` first to get the latest model.
 
-**"ModuleNotFoundError: No module named 'ultralytics'"** — Your Conda environment is not activated. Run `conda activate <your_env_name>`.
+**"ModuleNotFoundError: No module named 'ultralytics'":** your Conda environment is not activated. Run `conda activate <your_env_name>`.
 
-**Low detection accuracy** — Try lowering `min_confidence` (e.g., 0.3) or check image quality/lighting.
+**Low detection accuracy:** try lowering `min_confidence` (e.g., 0.3) or check image quality and lighting.

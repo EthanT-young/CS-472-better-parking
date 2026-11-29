@@ -3,9 +3,8 @@ from pathlib import Path
 import cv2
 from ultralytics import YOLO
 
-from .paths import DEFAULT_DETECTOR
+from .paths import DEFAULT_DETECTOR, IMAGE_EXTS
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 def collect_images(paths):

@@ -19,3 +19,6 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 
 DEFAULT_DETECTOR = MODELS_DIR / "parking_detector.pt"
 DEFAULT_CLASSIFIER = MODELS_DIR / "elevated_spot_cls.pt"
+
+# Image files the tools accept
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}

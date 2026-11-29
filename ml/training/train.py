@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 from pathlib import Path
-import torch
 from ultralytics import YOLO
 
 from parking.paths import DEFAULT_DETECTOR, RUNS_DIR
@@ -9,32 +8,17 @@ from parking.paths import DEFAULT_DETECTOR, RUNS_DIR
 MODEL_PATH = DEFAULT_DETECTOR
 TRAIN_RUNS = RUNS_DIR / "train"
 
-def get_best_device():
-    if torch.cuda.is_available():
-        # return gpu name (make sure youre not using integrated graphics)
-        gpu_name = torch.cuda.get_device_name(0)
-        print(f"GPU Detected: {gpu_name}")
-        return "0"  # '0' should be your primary gpu unless you installed your gpu on a weird spot
-    else:
-        print("No GPU detected, falling back to CPU.")
-        return "cpu"
-
 def train_model(data, epochs, batch, imgsz, name):
     print(f"\n--- Starting Training ({epochs} epochs) from {MODEL_PATH.name} ---")
 
-    device = get_best_device()
-
     # Using the most recent model
     model = YOLO(MODEL_PATH)
-
-    # Trai
     model.train(
         data=data,
         epochs=epochs,
         batch=batch,
         imgsz=imgsz,
         plots=True,
-        device=device,
         project=str(TRAIN_RUNS),
         name=name,
         exist_ok=True,

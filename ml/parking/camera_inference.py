@@ -10,7 +10,7 @@ Both call these functions, so a camera gives the same answer wherever it is chec
 import threading
 import time
 
-from .camera_config import camera_summary, for_frame
+from .camera_config import camera_summary
 from .elevated import ElevatedClassifier, classify_frame, totals
 
 _classifier = None
@@ -68,19 +68,19 @@ def front_result(camera_id, config, detections, imgsz, inference_ms, model_name)
     return response, summary
 
 
-def elevated_result(camera_id, classifier, camera, img):
-    """An elevated camera. The classifier decides each stall. camera must already be for this frame."""
+def elevated_result(camera_id, camera, img):
+    """
+    An elevated camera. The classifier decides each stall. camera must already be for this frame.
+    Raises FileNotFoundError if the classifier weights are missing.
+    """
+    classifier = get_classifier()
     start = time.perf_counter()
     with _run_lock:
         spots = classify_frame(classifier, img, camera)
     inference_ms = round((time.perf_counter() - start) * 1000, 1)
-    response = result_json(
+    return result_json(
         camera_id, "elevated", classifier.info, inference_ms,
         [spot_json(s, "classifier", s["confidence"]) for s in spots],
     )
-    return response, spots
 
 
-def prepare(config, width, height):
-    """The camera's layout in pixels for a frame of this size. Raises ValueError on a shape mismatch."""
-    return for_frame(config, width, height)
