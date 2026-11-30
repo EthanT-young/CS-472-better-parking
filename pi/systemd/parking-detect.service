@@ -1,0 +1,16 @@
+[Unit]
+Description=Parking camera: run YOLO on the Pi and send spot results to the API
+Wants=network-online.target
+After=network-online.target
+Conflicts=parking-upload.service
+
+[Service]
+User=p-cam1-user
+WorkingDirectory=/home/p-cam1-user/UNLV-parking/pi
+EnvironmentFile=/etc/parking-cam.env
+ExecStart=/home/p-cam1-user/UNLV-parking/pi/.venv/bin/python detect_local.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Parking camera: upload frames to the API
+Wants=network-online.target
+After=network-online.target
+Conflicts=parking-detect.service
+
+[Service]
+User=p-cam1-user
+WorkingDirectory=/home/p-cam1-user/UNLV-parking/pi
+EnvironmentFile=/etc/parking-cam.env
+ExecStart=/usr/bin/python3 upload_snapshots.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
