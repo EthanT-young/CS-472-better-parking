@@ -30,6 +30,36 @@ curl -L -o models/elevated_spot_cls.pt \
 
 The file's SHA-256 starts with `cdbba92d65da`. The service reports this value in `/health` and in elevated responses, so you can confirm you have the right file.
 
+## Project layout
+
+Run every command from the `ml/` folder. The code is split into three packages, and the data folders sit alongside them:
+
+```
+ml/
+  parking/             Service, setup GUI, detector, classifier, and camera layout code
+    serve.py           HTTP inference service (python -m parking.serve)
+    gui.py             Setup GUI server (python -m parking.gui)
+    web/               The setup GUI page
+    camera_config.py   Reads and writes camera layout files, and scales them to each frame
+    camera_inference.py  Front and elevated camera results, shared by the service and the GUI
+    elevated.py        Stall classifier for elevated cameras
+    predict.py         Vehicle detector (ParkingDetector) and its command-line tool
+    spot_crops.py      Cuts a stall out of a frame for the classifier
+    paths.py           Defines the folders below, so no other file computes them
+  training/            Training and evaluation for the vehicle detector
+    train.py           Fine-tunes the detector (python -m training.train)
+    test.py            Evaluates the detector on a dataset YAML (python -m training.test)
+  scripts/
+    updateModel.py     Downloads the detector weights from GitHub Releases
+  models/              Weights files. Not in git. See Setup.
+  cameras/             One layout file per camera. Example layouts are in git.
+  datasets/            Data for training and testing. Not in git.
+  runs/                Output from training and evaluation. Not in git.
+  requirements.txt     Python packages for the project
+```
+
+The service and the GUI need `models/` and `cameras/`. Training needs `datasets/` and writes to `runs/`. You can ignore `training/` and `datasets/` if you only run the service.
+
 ## Quick Start
 
 ### Inference Service
@@ -183,6 +213,22 @@ count = detector.count_vehicles("garage_image.jpg")
 print(f"Vehicles detected: {count}")
 
 
+```
+
+## Environment variables
+
+These variables change which files the tools use. Set them in your shell before starting a command.
+
+| Variable | Used by | Default | What it sets |
+|---|---|---|---|
+| `PARKING_MODEL` | `python -m parking.serve` | `models/parking_detector.pt` | The detector weights the service loads at startup. The `--model` flag overrides it. |
+| `PARKING_ELEVATED_MODEL` | the service and the GUI | `models/elevated_spot_cls.pt` | The classifier weights for elevated cameras. |
+| `GITHUB_TOKEN` | `scripts/updateModel.py` | not set | A GitHub access token. Set it if the download fails because GitHub's rate limit was reached. |
+
+A relative path in `PARKING_MODEL` or `PARKING_ELEVATED_MODEL` is resolved from the folder you start the command in. Use an absolute path if you start the service from somewhere else. For example:
+
+```bash
+PARKING_MODEL=/srv/parking/models/parking_detector.pt python -m parking.serve --host 0.0.0.0
 ```
 
 ## Command-Line Options
