@@ -16,12 +16,49 @@ cd ml/
 pip install -r requirements.txt
 
 # 3. Download the detector weights to models/parking_detector.pt
-python updateModel.py
+python scripts/updateModel.py
 ```
 
 If you have an NVIDIA GPU, install a CUDA build of torch from pytorch.org before step 2. Without a GPU the code still runs on the CPU, only more slowly.
 
-Elevated cameras also need the classifier weights in `models/elevated_spot_cls.pt`. Until those are published, elevated cameras return an error.
+Elevated cameras also need the classifier weights. They are published on the `elevated-finetuned` GitHub release. From the `ml/` folder, run:
+
+```bash
+curl -L -o models/elevated_spot_cls.pt \
+  https://github.com/EthanT-young/CS-472-better-parking/releases/download/elevated-finetuned/elevated_spot_cls.pt
+```
+
+The file's SHA-256 starts with `cdbba92d65da`. The service reports this value in `/health` and in elevated responses, so you can confirm you have the right file.
+
+## Project layout
+
+Run every command from the `ml/` folder. The code is split into three packages, and the data folders sit alongside them:
+
+```
+ml/
+  parking/             Service, setup GUI, detector, classifier, and camera layout code
+    serve.py           HTTP inference service (python -m parking.serve)
+    gui.py             Setup GUI server (python -m parking.gui)
+    web/               The setup GUI page
+    camera_config.py   Reads and writes camera layout files, and scales them to each frame
+    camera_inference.py  Front and elevated camera results, shared by the service and the GUI
+    elevated.py        Stall classifier for elevated cameras
+    predict.py         Vehicle detector (ParkingDetector) and its command-line tool
+    spot_crops.py      Cuts a stall out of a frame for the classifier
+    paths.py           Defines the folders below, so no other file computes them
+  training/            Training and evaluation for the vehicle detector
+    train.py           Fine-tunes the detector (python -m training.train)
+    test.py            Evaluates the detector on a dataset YAML (python -m training.test)
+  scripts/
+    updateModel.py     Downloads the detector weights from GitHub Releases
+  models/              Weights files. Not in git. See Setup.
+  cameras/             One layout file per camera. Example layouts are in git.
+  datasets/            Data for training and testing. Not in git.
+  runs/                Output from training and evaluation. Not in git.
+  requirements.txt     Python packages for the project
+```
+
+The service and the GUI need `models/` and `cameras/`. Training needs `datasets/` and writes to `runs/`. You can ignore `training/` and `datasets/` if you only run the service.
 
 ## Quick Start
 
@@ -31,8 +68,8 @@ The backend should call this service for each camera snapshot. The service loads
 
 ```bash
 cd ml/
-python serve.py        # http://127.0.0.1:8001
-python serve.py --host 0.0.0.0 --port 8001 --model models/parking_detector.pt   # reachable from other machines
+python -m parking.serve        # http://127.0.0.1:8001
+python -m parking.serve --host 0.0.0.0 --port 8001 --model models/parking_detector.pt   # reachable from other machines
 ```
 
 - `GET /health` returns the loaded model, the device it runs on (`cuda:0`, `mps` or `cpu`) and the class names. Use it to check the service is up.
@@ -53,6 +90,38 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?conf=0.5&classes=2&cl
 
 `bbox` and `center` are pixel coordinates in the uploaded image. Unreadable images return `400`, and images over 20 MB return `413`.
 
+### Running the service with the backend
+
+The backend sends each snapshot to the service over HTTP. Where the two run decides the address and how much network setup you need.
+
+**Both on one machine.** This is the simplest setup. Start the service and keep the default address, which only accepts connections from the same machine:
+
+```bash
+cd ml/
+python -m parking.serve        # listens on 127.0.0.1:8001
+```
+
+The backend calls `http://127.0.0.1:8001`. Don't use `--host 0.0.0.0` here, since that would open the service to the whole network.
+
+Three things to keep in mind on a shared machine:
+- The service has no login. Any program on the machine can call it.
+- It handles one request at a time, so many cameras sending at once will queue.
+- The detector and the classifier both stay loaded on the GPU, so the backend shares GPU memory with the service.
+
+**Backend and service on separate machines.** Start the service listening on the network, and point the backend at the service machine's address:
+
+```bash
+cd ml/
+python -m parking.serve --host 0.0.0.0 --port 8001
+```
+
+From the backend, use `http://<service-machine-ip>:8001`. Then:
+- Allow port 8001 through the service machine's firewall, and only from the backend's address.
+- Keep the two machines on a private network. Don't expose the port to the internet, because the service has no login.
+- Check the connection with `GET /health` from the backend before sending snapshots.
+
+**Either way,** the service must be started from the `ml/` folder, using `python -m parking.serve`. The model and camera files are found from the code's own location, so they load correctly whichever process starts the service.
+
 ### Cameras, regions, and spots
 
 Each camera has a file at `ml/cameras/<camera_id>.json`. The GUI's Regions tab writes it, and you can also edit it by hand. It holds:
@@ -66,7 +135,7 @@ Each camera has a file at `ml/cameras/<camera_id>.json`. The GUI's Regions tab w
 
 Corners are stored as fractions of the frame: `x` runs from 0 at the left edge to 1 at the right, and `y` from 0 at the top to 1 at the bottom. One layout therefore works at any resolution with the same aspect ratio. A 1456×1088 camera and a 1920×1440 camera can share a layout. Every polygon must be convex and inside the frame, and spot IDs must be unique. Files in the older pixel format still load, and the first save rewrites them.
 
-With a `camera_id`, the service returns the count and the spot status, and no detection list. The camera's `view` decides how the frame is read. For an elevated camera, the classifier needs `models/elevated_spot_cls.pt` (copy it from the trained run, for example `runs/cls/yolo11l-cls_128/weights/best.pt`). The response includes `count_meaning`, which is `vehicles` for a front camera and `occupied_spots` for an elevated one. It also includes `view`, and for an elevated camera `model` (its name and a short SHA-256 of the weights).
+With a `camera_id`, the service returns the count and the spot status, with no detection list. The camera's `view` decides how the frame is read. Elevated cameras need the classifier weights from the Setup section. Each response includes `count_meaning`, which is `vehicles` for a front camera and `occupied_spots` for an elevated camera, plus `view` and `model`.
 
 ```bash
 curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?camera_id=tmc-lot"
@@ -74,19 +143,27 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?camera_id=tmc-lot"
 
 ```json
 {
-  "count": 6, "camera_id": "tmc-lot", "inference_ms": 219.2,
-  "occupied": 6, "free": 2, "unknown": 0,
+  "count": 6,
+  "count_meaning": "vehicles",
+  "camera_id": "tmc-lot",
+  "view": "front",
+  "model": {"name": "parking_detector", "detector_imgsz": 1536},
+  "inference_ms": 219.2,
+  "occupied": 6,
+  "free": 2,
+  "unknown": 0,
   "spots": [
-    {"spot_id": 1, "occupied": true,  "overlap": 0.992},
-    {"spot_id": 2, "occupied": false, "overlap": 0.265}
+    {"spot_id": 1, "occupied": true,  "method": "overlap", "score": 0.992},
+    {"spot_id": 2, "occupied": false, "method": "overlap", "score": 0.265}
   ]
 }
 ```
 
-- `count` is the number of vehicles inside the camera's regions.
-- A spot is occupied when a vehicle covers at least `occupied_overlap` of it.
-- `occupied` is `null` for a spot outside every region. That spot is unknown, not free, so it isn't counted in `free`.
-- `overlap` is the largest share of the spot covered by one vehicle. Use it to see how close a spot was to the threshold.
+- `count` is the number of vehicles inside the camera's regions for a front camera. For an elevated camera it is the number of occupied spots.
+- On a front camera, a spot is occupied when a vehicle covers at least `occupied_overlap` of it. The default is `0.3`.
+- `method` is `overlap` for front cameras and `classifier` for elevated cameras.
+- `score` is the largest share of the spot covered by one vehicle (front), or the classifier's confidence (elevated).
+- `occupied` is `null` when a spot lies outside every region. On an elevated camera, it is also `null` when the classifier's confidence is below 70%. A `null` spot is unknown, so it is not counted in `free`.
 
 Regions and spots are drawn in the Regions tab. Use **Regions** or **Spots** to choose what a drag or click adds. A drag makes a rectangle, and four clicks make an angled shape.
 
@@ -107,12 +184,12 @@ Requests are handled one at a time, since the model can't run several at once. T
 
 ```bash
 cd ml/
-python gui.py          # then open http://127.0.0.1:8000
+python -m parking.gui          # then open http://127.0.0.1:8000
 ```
 
 - **Predict**: type or browse to a folder in the sidebar, then click an image (or use the arrow keys) to run the model on it. Detections are drawn over the image. Change the model, confidence, and vehicle classes in the toolbar. The confidence slider and class checkboxes filter the results instantly without rerunning the model, and results are remembered when you revisit an image. Click *Run* to force a fresh run. *Save annotated* downloads the image with its boxes.
-- **Train**: same options as `train.py`. Output streams into the log, and *Stop* cancels the run.
-- **Test**: runs `test.py` against a dataset split and shows the mAP results in the log.
+- **Train**: same options as `training/train.py`. Output streams into the log, and *Stop* cancels the run.
+- **Test**: runs `training/test.py` against a dataset split and shows the mAP results in the log.
 - **Regions**: load a camera by ID, pick an image from the Predict tab, and draw its regions and spots. Save each one separately. The Predict tab has a *Camera* field, and when it's filled in, the result line shows the count and the spot status.
 
 Use `--port` to change the port. On WSL, open the URL in your Windows browser as usual. Use `--host 0.0.0.0` only on a trusted network, because the GUI can browse folders on this machine.
@@ -121,7 +198,7 @@ Use `--port` to change the port. On WSL, open the URL in your Windows browser as
 
 ```bash
 cd ml/
-python predict.py --image path/to/garage_image.jpg
+python -m parking.predict --image path/to/garage_image.jpg
 
 
 ```
@@ -129,13 +206,29 @@ python predict.py --image path/to/garage_image.jpg
 ### Python Code
 
 ```python
-from predict import ParkingDetector
+from parking.predict import ParkingDetector
 
 detector = ParkingDetector("models/parking_detector.pt")
 count = detector.count_vehicles("garage_image.jpg")
 print(f"Vehicles detected: {count}")
 
 
+```
+
+## Environment variables
+
+These variables change which files the tools use. Set them in your shell before starting a command.
+
+| Variable | Used by | Default | What it sets |
+|---|---|---|---|
+| `PARKING_MODEL` | `python -m parking.serve` | `models/parking_detector.pt` | The detector weights the service loads at startup. The `--model` flag overrides it. |
+| `PARKING_ELEVATED_MODEL` | the service and the GUI | `models/elevated_spot_cls.pt` | The classifier weights for elevated cameras. |
+| `GITHUB_TOKEN` | `scripts/updateModel.py` | not set | A GitHub access token. Set it if the download fails because GitHub's rate limit was reached. |
+
+A relative path in `PARKING_MODEL` or `PARKING_ELEVATED_MODEL` is resolved from the folder you start the command in. Use an absolute path if you start the service from somewhere else. For example:
+
+```bash
+PARKING_MODEL=/srv/parking/models/parking_detector.pt python -m parking.serve --host 0.0.0.0
 ```
 
 ## Command-Line Options
@@ -156,26 +249,26 @@ Pass all your images in one command rather than running the script once per imag
 
 ```bash
 # Count all vehicles
-python predict.py --image garage.jpg
+python -m parking.predict --image garage.jpg
 
 # Detect only cars
-python predict.py --image garage.jpg --classes 2
+python -m parking.predict --image garage.jpg --classes 2
 
 # Detect cars and motorcycles
-python predict.py --image garage.jpg --classes 2 3
+python -m parking.predict --image garage.jpg --classes 2 3
 
 # Visualize detections and save to output.jpg
-python predict.py --image garage.jpg --visualize
+python -m parking.predict --image garage.jpg --visualize
 
 # Visualize and save to a custom file
-python predict.py --image garage.jpg --visualize --output my_results.jpg
+python -m parking.predict --image garage.jpg --visualize --output my_results.jpg
 
 # Count vehicles in several images, or every image in a folder
-python predict.py --image a.jpg b.jpg c.jpg
-python predict.py --image path/to/garage_images/
+python -m parking.predict --image a.jpg b.jpg c.jpg
+python -m parking.predict --image path/to/garage_images/
 
 # Annotate a whole folder, saving the results into annotated/
-python predict.py --image path/to/garage_images/ --visualize --output annotated/
+python -m parking.predict --image path/to/garage_images/ --visualize --output annotated/
 
 
 ```
@@ -237,7 +330,7 @@ detector.visualize("garage.jpg", "annotated_output.jpg")
 Run detection on multiple images at once instead of calling predict for multiple images in a loop. Each result is an ultralytics Results object.
 
 ```python
-from predict import ParkingDetector, collect_images
+from parking.predict import ParkingDetector, collect_images
 
 # expands folders into image paths
 images = collect_images(["garage_images/"])  
@@ -309,20 +402,7 @@ for section, spots in [("section_a.jpg", 20), ("section_b.jpg", 35)]:
 
 ## Spot classifier (PKLot)
 
-For elevated camera views, we train a classifier that decides whether each parking space is occupied or empty. The training data is the PKLot dataset (UFPR04 and UFPR05). Two scripts do the work:
-
-```bash
-# Cut every space out of the full PKLot images into labelled crops
-python prepare_pklot.py --src datasets/pklot/raw
-
-# Train on the crops (one model at a time)
-python train_pklot_cls.py --model yolo11l-cls.pt --epochs 10 --imgsz 128
-
-# Train on one lot and test on the other
-python train_pklot_cls.py --model yolo11l-cls.pt --train-subset UFPR04 --test-subset UFPR05
-```
-
-Crops are split by day, so the same day never appears in both training and testing. Each run writes `metrics.json` (accuracy, F1, and the confusion matrix, overall and per lot and weather) into `runs/cls/`.
+Elevated cameras use a classifier that decides whether each parking space is occupied or empty. It was trained on the PKLot dataset (UFPR04 and UFPR05). The weights are on the `elevated-finetuned` release (see Setup). The training scripts and the PKLot data are not in this repository.
 
 Test accuracy at 128-pixel crops and 10 epochs:
 
@@ -332,7 +412,7 @@ Test accuracy at 128-pixel crops and 10 epochs:
 | YOLO11m-cls | 99.91% | 99.31% | 94.68% |
 | ResNet-18 | 99.87% | 98.46% | 86.28% |
 
-The mixed split is the easiest case, since the test days come from lots the model has already seen. The cross-lot columns are a better guide to how a model will do on a new camera. YOLO11l-cls was the most accurate in both cross-lot directions, so it's the model to use for deployment. The model weights are git-ignored, so they're shared separately (for example, as a release asset).
+The mixed split is the easiest case, because the test days come from lots the model saw during training. The cross-lot columns are a better guide for a new camera. YOLO11l-cls was the most accurate in both cross-lot directions, so it is the deployed model.
 
 ### Dataset credit and terms
 
@@ -344,8 +424,8 @@ The dataset itself is obtained on request from the [UFPR parking-lot database pa
 
 ## Troubleshooting
 
-**"Model file not found"** — Run `python updateModel.py` first to get the latest model.
+**"Model file not found":** run `python scripts/updateModel.py` first to get the latest model.
 
-**"ModuleNotFoundError: No module named 'ultralytics'"** — Your Conda environment is not activated. Run `conda activate <your_env_name>`.
+**"ModuleNotFoundError: No module named 'ultralytics'":** your Conda environment is not activated. Run `conda activate <your_env_name>`.
 
-**Low detection accuracy** — Try lowering `min_confidence` (e.g., 0.3) or check image quality/lighting.
+**Low detection accuracy:** try lowering `min_confidence` (e.g., 0.3) or check image quality and lighting.

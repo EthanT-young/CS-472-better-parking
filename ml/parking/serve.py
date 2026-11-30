@@ -3,8 +3,8 @@
 Inference service for the backend. Loads the detector once at startup and keeps it in
 memory, so each snapshot only pays for inference instead of Python and model startup.
 
-    python serve.py                      # http://127.0.0.1:8001
-    python serve.py --model models/parking_detector.pt --host 0.0.0.0 --port 8001
+    python -m parking.serve                      # http://127.0.0.1:8001
+    python -m parking.serve --model models/parking_detector.pt --host 0.0.0.0 --port 8001
 
 API:
   GET  /health    model path, device and class names; use as a readiness check
@@ -38,11 +38,12 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 
 from pathlib import Path
 
-from camera_config import VIEWS, CameraConfigError, detector_size, for_frame, load_camera
-from camera_inference import classifier_loaded, elevated_result, front_result, get_classifier
-from predict import ParkingDetector
+from .camera_config import VIEWS, CameraConfigError, detector_size, for_frame, load_camera
+from .camera_inference import classifier_loaded, elevated_result, front_result
+from .paths import DEFAULT_DETECTOR
+from .predict import ParkingDetector
 
-MODEL_PATH = os.environ.get("PARKING_MODEL", "models/parking_detector.pt")
+MODEL_PATH = os.environ.get("PARKING_MODEL", str(DEFAULT_DETECTOR))
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 detector = None
@@ -62,11 +63,12 @@ async def lifespan(app):
     # Load and warm the elevated classifier too, so the first elevated snapshot isn't slow.
     # A missing classifier file only stops elevated cameras from working, so the service still starts.
     try:
-        classifier = get_classifier()
-        elevated_result("warm-up", classifier,
-                        {"spots": [], "rois": [], "reference_size": (1000, 750)},
+        # One stall covering the whole frame, so the classifier actually runs during warm-up
+        whole_frame = np.array([[0, 0], [999, 0], [999, 749], [0, 749]], dtype=np.float32)
+        elevated_result("warm-up", {"spots": [{"spot_id": 0, "polygon": whole_frame}], "rois": [],
+                                    "reference_size": (1000, 750)},
                         np.zeros((750, 1000, 3), dtype=np.uint8))
-        print(f"Elevated classifier loaded: {classifier.info}")
+        print(f"Elevated classifier loaded: {classifier_loaded().info}")
     except FileNotFoundError as error:
         print(f"Elevated classifier not loaded ({error}). Elevated cameras will return 500 until it is.")
     yield
@@ -132,10 +134,9 @@ def predict(
 
     if camera is not None and camera["view"] == "elevated":
         try:
-            classifier = get_classifier()
+            response = elevated_result(camera_id, camera, img)
         except FileNotFoundError as error:
             raise HTTPException(500, str(error))
-        response, _ = elevated_result(camera_id, classifier, camera, img)
         return response
 
     start = time.perf_counter()

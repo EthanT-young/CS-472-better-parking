@@ -1,8 +1,10 @@
 from pathlib import Path
-from ultralytics import YOLO
-import cv2
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+import cv2
+from ultralytics import YOLO
+
+from .paths import DEFAULT_DETECTOR, IMAGE_EXTS
+
 
 
 def collect_images(paths):
@@ -19,7 +21,7 @@ def collect_images(paths):
 
 
 class ParkingDetector:
-    def __init__(self, model_path="models/parking_detector.pt", vehicle_classes=None):
+    def __init__(self, model_path=DEFAULT_DETECTOR, vehicle_classes=None):
         self.model = YOLO(model_path)
         # The default COCO model with yolo has these types: Car=2, Motorcycle=3, Bus=5, Truck=7
         # If we want to sort by types of vehicles i added the option
@@ -94,7 +96,7 @@ if __name__ == "__main__":
     import sys
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", required=True, nargs="+", help="Image paths and/or folders of images")
-    parser.add_argument("--model", default="models/parking_detector.pt")
+    parser.add_argument("--model", default=str(DEFAULT_DETECTOR))
 
     # Modify whatever vehicle you want to detect on the fly!!!
     parser.add_argument(

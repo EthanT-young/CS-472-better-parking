@@ -1,26 +1,15 @@
 #!/usr/bin/env python3
 import argparse
 from pathlib import Path
-import torch
 from ultralytics import YOLO
 
-ML_DIR = Path(__file__).resolve().parent
-MODEL_PATH = ML_DIR / "models" / "parking_detector.pt"
-RUNS_DIR = ML_DIR / "runs" / "val"
+from parking.paths import DEFAULT_DETECTOR, RUNS_DIR
 
-def get_best_device():
-    if torch.cuda.is_available():
-        gpu_name = torch.cuda.get_device_name(0)
-        print(f"GPU Detected: {gpu_name}")
-        return "0"
-    else:
-        print("No GPU detected, falling back to CPU.")
-        return "cpu"
+MODEL_PATH = DEFAULT_DETECTOR
+VAL_RUNS = RUNS_DIR / "val"
 
 def test_model(model_path, data, split, imgsz, conf):
     print(f"\n--- Testing Model: {model_path} ---")
-
-    device = get_best_device()
 
     # Load the model to test
     model = YOLO(model_path)
@@ -33,8 +22,7 @@ def test_model(model_path, data, split, imgsz, conf):
         split=split,
         imgsz=imgsz,
         conf=conf,
-        device=device,
-        project=str(RUNS_DIR),
+        project=str(VAL_RUNS),
         name=name,
         exist_ok=True,
         plots=True,
@@ -45,7 +33,7 @@ def test_model(model_path, data, split, imgsz, conf):
     print(f"Recall:    {metrics.box.mr:.4f}")
     print(f"mAP50:     {metrics.box.map50:.4f}")
     print(f"mAP50-95:  {metrics.box.map:.4f}")
-    print(f"Charts and confusion matrix saved to: {RUNS_DIR / name}")
+    print(f"Charts and confusion matrix saved to: {VAL_RUNS / name}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Test/Validate the parking model")
