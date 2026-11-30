@@ -16,7 +16,7 @@ import time
 
 import requests
 
-from camera import API_URL, CAMERA_ID, auth_headers, capture_array, open_camera, sleep_until_next
+from camera import API_URL, CAMERA_ID, auth_headers, capture_array, open_camera, sleep_until_next, sleep_until_four
 
 ML_DIR = os.path.expanduser(os.getenv("ML_DIR", "~/UNLV-parking-ml/ml"))
 MODEL_PATH = os.getenv("PARKING_MODEL", os.path.join(ML_DIR, "models/parking_detector.pt"))
@@ -60,10 +60,24 @@ def main():
     while True:
         started = time.monotonic()
         result = run(capture_array(camera))
-        updates = [{"space_id": s["spot_id"], "occupied": s["occupied"]}
-                   for s in result["spots"] if s["occupied"] is not None]
-        line = (f"count={result['count']} occupied={result['occupied']} free={result['free']} "
-                f"unknown={result['unknown']} inference={result['inference_ms']:.0f}ms")
+        sleep_until_four(started)  # second picture 4 seconds after the first
+        result4 = run(capture_array(camera))
+
+        # A spot is only occupied if it was occupied in BOTH pictures; if just one says
+        # occupied, it's sent as free. Spots either picture couldn't see (None) are left out.
+        occupied4 = {s["spot_id"]: s["occupied"] for s in result4["spots"]}
+        updates = []
+        for s in result["spots"]:
+            first, second = s["occupied"], occupied4.get(s["spot_id"])
+            if first is None or second is None:
+                continue
+            updates.append({"space_id": s["spot_id"], "occupied": first and second})
+
+        occupied = sum(u["occupied"] for u in updates)
+        line = (f"occupied={occupied} free={len(updates) - occupied} "
+                f"unknown={len(result['spots']) - len(updates)} "
+                f"(first picture {result['occupied']} occupied, second {result4['occupied']}) "
+                f"inference={result['inference_ms']:.0f}+{result4['inference_ms']:.0f}ms")
         if updates:
             try:
                 response = requests.post(url, headers=auth_headers(), json=updates, timeout=15)
@@ -73,6 +87,7 @@ def main():
             except requests.RequestException as error:
                 line += f" -> send failed: {error}"
         print(line, flush=True)
+
         sleep_until_next(started)
 
 
