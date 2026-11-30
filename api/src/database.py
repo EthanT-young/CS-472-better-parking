@@ -15,7 +15,7 @@ async def create_async_supabase():
         url,
         key,
         options=AsyncClientOptions(
-            schema="parking_new",
+            schema="parking",
         )
     )
     return supabase
@@ -31,7 +31,7 @@ async def subscribe_to_spaces(supabase: AsyncClient):
 
     await (
          channel
-        .on_postgres_changes("UPDATE", schema="parking_new", table="spaces", callback=handle_record_updated)
+        .on_postgres_changes("UPDATE", schema="parking", table="spaces", callback=handle_record_updated)
         .subscribe()
     )
 
