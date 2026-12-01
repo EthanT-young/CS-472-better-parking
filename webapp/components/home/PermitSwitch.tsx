@@ -15,7 +15,8 @@ export default function PermitSwitch({ value, onChange }: PermitSwitchProps) {
         I park as
       </legend>
 
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200 p-1">
+      {/* Three across normally; stacks when large text would clip the labels. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-1 rounded-xl bg-slate-200 p-1">
         {permits.map((permit) => (
           <button
             key={permit}

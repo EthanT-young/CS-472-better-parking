@@ -26,7 +26,10 @@ export default function GarageCards({
         Where to park
       </h2>
 
-      <div className="grid grid-cols-3 gap-2">
+      {/* Three across at normal text sizes, even at 320px. The minimum width is in rem,
+          so with large text (phone font settings) the cards drop to fewer columns instead
+          of clipping their words (WCAG 1.4.4, 1.4.10). */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-2">
         {options.map(({ garage, open, total }) => {
           const status = availability(open, total);
           const selected = garage.id === selectedGarageId;

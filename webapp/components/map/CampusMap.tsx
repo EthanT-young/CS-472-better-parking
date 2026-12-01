@@ -7,6 +7,7 @@ import type { Availability } from "@/lib/permits";
 import type { Garage } from "@/types/parking";
 
 import { labelMap } from "./labelMap";
+import { dragWhenZoomedIn } from "./touchPan";
 
 export type CampusPin = {
   garage: Garage;
@@ -58,12 +59,20 @@ export default function CampusMap({
 }: CampusMapProps) {
   return (
     <MapContainer
-      ref={(map) => labelMap(map, "Campus map. Use arrow keys to pan and plus or minus to zoom.")}
+      ref={(map) => {
+        labelMap(
+          map,
+          "Campus map. Use arrow keys to pan and plus or minus to zoom. " +
+            "On a touch screen, zoom in to drag the map."
+        );
+        dragWhenZoomedIn(map);
+      }}
       bounds={L.latLngBounds(pins.map((pin) => pin.garage.location))}
       boundsOptions={{ padding: [60, 50] }}
       minZoom={14}
       maxZoom={18}
       scrollWheelZoom={false}
+      // Phones: swipes scroll the page until the map is zoomed in (see touchPan.ts).
       dragging={!L.Browser.mobile}
       className="h-full w-full"
     >

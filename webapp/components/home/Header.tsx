@@ -6,7 +6,8 @@ type HeaderProps = {
 export default function Header({ highContrast, onToggleContrast }: HeaderProps) {
   return (
     <header className="site-header sticky top-0 z-[1100] border-b border-slate-800 bg-slate-950 text-white">
-      <div className="mx-auto flex min-h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+      {/* Wraps the button below the title when large text leaves no room beside it. */}
+      <div className="mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5 sm:px-6">
         <h1 className="text-lg font-extrabold tracking-tight sm:text-xl">
           UNLV <span className="text-red-500">Parking</span>
         </h1>

@@ -24,8 +24,10 @@ type StallPanelProps = {
   highContrast: boolean;
 };
 
-// Swatches match the map's stall styles in components/map/StallMap.tsx.
-function Legend({ highContrast }: { highContrast: boolean }) {
+// Swatches match the map's stall styles in components/map/StallMap.tsx. "Status
+// unavailable" is listed only when some stall on the level has no status.
+function Legend({ highContrast, showUnavailable, }: 
+{ highContrast: boolean; showUnavailable: boolean; }) {
   const open = highContrast
     ? "bg-yellow-400 border-black border-2"
     : "bg-emerald-600 border-emerald-950";
@@ -51,6 +53,17 @@ function Legend({ highContrast }: { highContrast: boolean }) {
         />
         Not your permit
       </li>
+      {showUnavailable && (
+        <li className="flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 rounded-sm border ${
+              highContrast ? "border-black bg-white" : "border-slate-500 bg-slate-200"
+            }`}
+          />
+          Status unavailable
+        </li>
+      )}
     </ul>
   );
 }
@@ -210,7 +223,10 @@ export default function StallPanel({
         <h2 className="text-base font-bold text-slate-950">
           {garage.shortName} · {level.name}
         </h2>
-        <Legend highContrast={highContrast} />
+        <Legend
+          highContrast={highContrast}
+          showUnavailable={level.stalls.some((stall) => stalls[stall.id] === undefined)}
+        />
       </div>
 
       <p className="mt-2 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">

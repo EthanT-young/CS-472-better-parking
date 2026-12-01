@@ -7,6 +7,7 @@ import { ImageOverlay, MapContainer, Polygon } from "react-leaflet";
 
 import { canPark } from "@/lib/permits";
 import { labelMap } from "./labelMap";
+import { dragWhenZoomedIn } from "./touchPan";
 
 import type {
   Level,
@@ -26,8 +27,16 @@ export type StallMapProps = {
   onSelectStall: (stall: Stall) => void;
 };
 
-// Two states only (open / taken); patterns carry meaning
-// as well as color for WCAG 1.4.1 and 1.4.11.
+// Open / taken / status unavailable; patterns and edges carry meaning as well as color
+// (WCAG 1.4.1 and 1.4.11). Only "not your permit" has a dashed edge; status unavailable
+// is a plain light-grey stall with a solid slate-500 edge (4.5:1 on the map).
+//
+// Leaflet merges each new style into the previous one, so every style sets dashArray
+// explicitly. Without that, a stall keeps an old dashed edge after its data arrives or
+// the permit changes.
+const SOLID_EDGE = "";
+const DASHED_EDGE = "2 3";
+
 function stallStyle(
   status: StallStatus | undefined,
   eligible: boolean,
@@ -36,11 +45,11 @@ function stallStyle(
 ): L.PathOptions {
   if (status === undefined) {
     return {
-      color: "#475569",
-      weight: selected ? 3 : 1.5,
-      dashArray: "4 3",
-      fillColor: "#e2e8f0",
-      fillOpacity: 0.8,
+      color: selected || highContrast ? "#000000" : "#62748e",
+      weight: selected ? 3 : 0.75,
+      dashArray: SOLID_EDGE,
+      fillColor: highContrast ? "#ffffff" : "#e2e8f0",
+      fillOpacity: 1,
     };
   }
 
@@ -48,7 +57,7 @@ function stallStyle(
     return {
       color: highContrast ? "#000000" : "#62748e",
       weight: selected ? 3 : 0.75,
-      dashArray: "2 3",
+      dashArray: DASHED_EDGE,
       fillColor: "#ffffff",
       fillOpacity: highContrast ? 0 : 0.55,
     };
@@ -59,6 +68,7 @@ function stallStyle(
       ? {
           color: highContrast ? "#000000" : "#002c22",
           weight: highContrast ? 2 : 1,
+          dashArray: SOLID_EDGE,
           fillColor: highContrast
             ? "url(#stall-open-hc)"
             : "url(#stall-open)",
@@ -67,6 +77,7 @@ function stallStyle(
       : {
           color: highContrast ? "#000000" : "#334155",
           weight: 1,
+          dashArray: SOLID_EDGE,
           fillColor: highContrast
             ? "url(#stall-taken-hc)"
             : "url(#stall-taken)",
@@ -209,16 +220,18 @@ export default function StallMap({
 
   return (
     <MapContainer
-      ref={(map) =>
+      ref={(map) => {
         labelMap(
           map,
           `Stall map, ${level.name}. ` +
             "Use Tab to navigate parking stalls. " +
             "Press Enter or Space to select a stall. " +
             "Use arrow keys to pan and plus or minus to zoom. " +
+            "On a touch screen, zoom in to drag the map. " +
             "A parking stall list is also available below the map."
-        )
-      }
+        );
+        dragWhenZoomedIn(map);
+      }}
       key={`${garageId}:${level.id}`}
       crs={L.CRS.Simple}
       bounds={bounds}
@@ -227,8 +240,8 @@ export default function StallMap({
       maxZoom={2}
       zoomSnap={0.25}
       scrollWheelZoom={false}
-      // One-finger drags scroll the page on phones;
-      // pinch still zooms.
+      // Phones: one-finger drags scroll the page until the map is zoomed in, then they
+      // move the map (see touchPan.ts). Pinch always zooms.
       dragging={!L.Browser.mobile}
       attributionControl={false}
       className="stall-map h-full w-full"

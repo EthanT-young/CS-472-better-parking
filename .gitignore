@@ -23,6 +23,7 @@ wandb/
 **/.next/
 **/out/
 *.yaml
+*.tsbuildinfo
 
 # Environment variables
 env/

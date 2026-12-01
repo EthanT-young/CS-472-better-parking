@@ -46,7 +46,8 @@ export default function GarageSummary({
         <UpdatedIndicator updatedAt={updatedAt} />
       </div>
 
-      <div className="mt-3 flex items-end justify-between gap-4">
+      {/* Wraps the status and "% full" below the count when large text needs the room. */}
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <p>
           <span
             className={`block text-6xl font-extrabold leading-none tabular-nums ${numberClasses[status.tone]}`}
@@ -81,7 +82,9 @@ export default function GarageSummary({
         />
       </div>
 
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+      {/* Two tiles side by side when they fit; stacked on narrow screens or with large
+          text, so "Measuring…" and the numbers never spill out of their tiles. */}
+      <dl className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3 text-sm">
         <div className="rounded-xl bg-slate-50 p-3">
           <dt className="text-xs font-semibold text-slate-600">Cars in {garage.kind === "lot" ? "lots" : "garage"}</dt>
           <dd className="mt-0.5 text-xl font-bold tabular-nums text-slate-900">

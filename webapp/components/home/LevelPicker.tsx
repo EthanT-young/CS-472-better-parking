@@ -31,7 +31,9 @@ export default function LevelPicker({
         Pick a level
       </h2>
 
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+      {/* Three across on phones and up to six on wider screens; fewer with large text so
+          the "Most open" badge isn't cut off. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-2">
         {options.map((option) => {
           const { level, open, total } = option;
           const status = availability(open, total);
