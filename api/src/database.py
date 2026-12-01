@@ -139,12 +139,17 @@ async def bulk_upsert_spaces(supabase: AsyncClient, spans: dict[int, dict[str, l
                 f"and {curr[3]} {curr[0]}-{curr[1]} (floor {curr[2]})"
             )
 
-    # the loop was written by claude, and the records.append block was written by me.
+    # the loop along with the probability calculations for occupancy was written by claude,
+    # and the records.append block was written by me.
     # The loop claude generated initially worked but was difficult to understand, so I had it expand it out.
     # for each type of spot in every floor_id, expand every span into individual spot_ids
     # and based on the spot_id and floor_id, add the spot record to the records array
     records = []
+    floor_ids = sorted(spans.keys())
     for floor_id, categories in spans.items():
+        # calculates probabilities so that the lower floors are more occupied that the higher ones
+        t = floor_ids.index(floor_id) / max(len(floor_ids) - 1, 1)  # 0 = lowest, 1 = highest
+        p = 0.90 - 0.20 * t - 0.20 * t**2
         for category, pairs in categories.items():
             for start, end in pairs:
                 for n in range(start, end + 1):
@@ -153,7 +158,7 @@ async def bulk_upsert_spaces(supabase: AsyncClient, spans: dict[int, dict[str, l
                         "floor_id": floor_id,
                         "camera_id": 500,
                         "space_type": category,
-                        "occupied": random.choice([True, False]),
+                        "occupied": random.random() < p,
                     })
 
     # upsert all the records in one query rather than 1,000+
