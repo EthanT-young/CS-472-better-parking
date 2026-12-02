@@ -13,6 +13,7 @@ INTERVAL = float(os.getenv("INTERVAL_SECONDS", "10"))
 # Native resolution of the Global Shutter Camera (imx296); aspect ratio must match reference_size in the camera JSON
 WIDTH = int(os.getenv("FRAME_WIDTH", "1456"))
 HEIGHT = int(os.getenv("FRAME_HEIGHT", "1088"))
+INTERVAL4 = float(os.getenv("INTERVAL4_SECONDS", "4"))
 
 
 def auth_headers():
@@ -44,3 +45,7 @@ def capture_array(camera):
 def sleep_until_next(started):
     """Sleep so frames are INTERVAL apart, however long the capture and upload took."""
     time.sleep(max(0.0, INTERVAL - (time.monotonic() - started)))
+
+def sleep_until_four(started):
+    """Sleep so frames are INTERVAL4 apart, however long the capture and upload took."""
+    time.sleep(max(0.0, INTERVAL4 - (time.monotonic() - started)))
