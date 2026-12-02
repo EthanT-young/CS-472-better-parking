@@ -23,6 +23,7 @@ ml/masks/
 # Next.js
 **/.next/
 **/out/
+*.yaml
 
 # Environment variables
 env/
@@ -40,3 +41,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Vercel CLI project link
+.vercel/
