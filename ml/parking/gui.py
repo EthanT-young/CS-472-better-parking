@@ -9,6 +9,9 @@ Serves the frontend in web/ and a small JSON API:
   GET  /api/image          serve an image file
   GET  /api/models         list available .pt weights
   POST /api/predict        run the detector on an image, returns detections as JSON
+                           (each has bbox [x1, y1, x2, y2], bottom_center [x, y], confidence, class_id, class_name)
+  GET  /api/spots          fixed spot numbers and coordinates from parking/predict.py (PARKING_SPOTS)
+  POST /api/spots/check    check spot points against the filtered detection boxes
   POST /api/camera-check   the camera result for an image, with layout and boxes for drawing
   PUT  /api/cameras/{id}/spots     replace a camera's spots
   PUT  /api/cameras/{id}/settings  set a camera's view and detector size
@@ -29,7 +32,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .paths import IMAGE_EXTS, ML_DIR, WEB_DIR
 
@@ -123,6 +126,93 @@ def run_detector(path, model, classes, conf, imgsz_override=None):
 def predict(req: PredictRequest):
     detections, _, _ = run_detector(req.path, req.model, req.classes, req.conf)
     return {"detections": detections, "count": len(detections)}
+
+
+class SpotCoordinate(BaseModel):
+    spot_number: int
+    coordinate: tuple[int, int]
+
+
+class DetectionBox(BaseModel):
+    bbox: tuple[int, int, int, int]
+
+
+class SpotCheckRequest(BaseModel):
+    # Original image size, so points outside the image come back as unknown (None)
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    detections: list[DetectionBox] = Field(default_factory=list)
+    # Omission uses parking/predict.py's configuration; [] explicitly checks no spots.
+    spots: list[SpotCoordinate] | None = None
+
+
+@app.get("/api/spots")
+def parking_spots():
+    from .predict import PARKING_SPOTS
+
+    return {"spots": [
+        {"spot_number": spot.spot_number, "coordinate": spot.coordinate}
+        for spot in PARKING_SPOTS
+    ]}
+
+
+@app.post("/api/spots/check")
+def check_spots(req: SpotCheckRequest):
+    """Check spot points against the boxes the GUI is showing, without rerunning the model.
+
+    The GUI sends its confidence/class-filtered boxes, so the statuses match what's drawn.
+    Uses the same check_parking_spots() as parking/predict.py.
+    """
+    from .predict import ParkingSpot, check_parking_spots
+
+    spots = None if req.spots is None else [
+        ParkingSpot(spot.spot_number, spot.coordinate) for spot in req.spots
+    ]
+    if spots is not None and len({spot.spot_number for spot in spots}) != len(spots):
+        raise HTTPException(422, "Each parking spot must have a unique spot number")
+    detections = [{"bbox": box.bbox} for box in req.detections]
+    return {"spots": check_parking_spots(detections, (req.width, req.height), spots)}
+
+
+# Masks are turned off: spots are checked against the boxes directly (POST /api/spots/check).
+# class MaskRequest(BaseModel):
+#     width: int = Field(gt=0, le=16384)
+#     height: int = Field(gt=0, le=16384)
+#     detections: list[DetectionBox] = Field(default_factory=list)
+#     # Omission uses parking/predict.py's configuration; [] explicitly checks no spots.
+#     spots: list[SpotCoordinate] | None = None
+#
+#
+# @app.post("/api/mask")
+# def parking_mask(req: MaskRequest):
+#     """Reuse predict.py's binary mask logic without another model inference.
+#
+#     The GUI supplies original-image dimensions and its confidence/class-filtered
+#     boxes, so both the displayed mask and spot checks use the same detections.
+#     """
+#     import cv2
+#     import numpy as np
+#     from .predict import ParkingSpot, check_parking_spots, create_mask
+#
+#     if req.width * req.height > 40_000_000:
+#         raise HTTPException(422, "Image must contain at most 40 million pixels")
+#     spots = None if req.spots is None else [
+#         ParkingSpot(spot.spot_number, spot.coordinate) for spot in req.spots
+#     ]
+#     if spots is not None and len({spot.spot_number for spot in spots}) != len(spots):
+#         raise HTTPException(422, "Each parking spot must have a unique spot number")
+#     # create_mask only uses the image's shape; no image colors are needed here.
+#     image_shape = np.empty((req.height, req.width), dtype=np.uint8)
+#     mask = create_mask(image_shape, [{"bbox": box.bbox} for box in req.detections])
+#     success, png = cv2.imencode(".png", mask)
+#     if not success:
+#         raise HTTPException(500, "Could not encode the detection mask")
+#     return {
+#         "width": req.width,
+#         "height": req.height,
+#         "mask": "data:image/png;base64," + base64.b64encode(png.tobytes()).decode("ascii"),
+#         "spots": check_parking_spots(mask, spots),
+#     }
 
 
 class CameraCheckRequest(PredictRequest):

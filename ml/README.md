@@ -83,12 +83,12 @@ curl -F image=@snapshot.jpg "http://127.0.0.1:8001/predict?conf=0.5&classes=2&cl
 {
   "count": 1, "width": 1280, "height": 720, "inference_ms": 8.3,
   "detections": [
-    {"bbox": [412, 230, 804, 537], "center": [608, 383], "confidence": 0.91, "class_id": 2, "class_name": "car"}
+    {"bbox": [412, 230, 804, 537], "bottom_center": [608, 537], "confidence": 0.91, "class_id": 2, "class_name": "car"}
   ]
 }
 ```
 
-`bbox` and `center` are pixel coordinates in the uploaded image. Unreadable images return `400`, and images over 20 MB return `413`.
+`bbox` and `bottom_center` are pixel coordinates in the uploaded image. `bottom_center` is the middle of the box's bottom edge, roughly where the vehicle meets the ground. Unreadable images return `400`, and images over 20 MB return `413`.
 
 ### Running the service with the backend
 
@@ -187,9 +187,11 @@ cd ml/
 python -m parking.gui          # then open http://127.0.0.1:8000
 ```
 
-- **Predict**: type or browse to a folder in the sidebar, then click an image (or use the arrow keys) to run the model on it. Detections are drawn over the image. Change the model, confidence, and vehicle classes in the toolbar. The confidence slider and class checkboxes filter the results instantly without rerunning the model, and results are remembered when you revisit an image. Click *Run* to force a fresh run. *Save annotated* downloads the image with its boxes.
-- **Train**: same options as `training/train.py`. Output streams into the log, and *Stop* cancels the run.
-- **Test**: runs `training/test.py` against a dataset split and shows the mAP results in the log.
+- **Predict**: type or browse to a folder in the sidebar, then click an image (or use the arrow keys) to run the model on it. Detections are drawn over the image, with a dot at the middle of each box's bottom edge labeled with its pixel coordinates in the original image. *Boxes* and *Bottom centers* show or hide each. Change the model, confidence, and vehicle classes in the toolbar. The confidence slider and class checkboxes filter the results instantly without rerunning the model, and results are remembered when you revisit an image. Click *Run* to force a fresh run. *Save annotated* downloads the image with its boxes.
+- **Parking spot points**: a spot point is occupied when it is inside one of the detected vehicle boxes shown on screen. Spot statuses follow the selected confidence and classes (and the camera's regions, when a *Camera* is filled in), using the same `check_parking_spots()` function as `parking/predict.py` without running YOLO again. *Spot points* shows or hides the points. These are separate from the camera spots drawn in the Regions tab.
+- **Choose coordinates**: the GUI loads `PARKING_SPOTS` from `parking/predict.py`. Set a spot number and enable point placement, then click the image to add or move that spot. Points use the original image's `(x, y)` coordinates, even when the image is scaled to fit the screen. The spot list shows occupied, empty, or unknown (outside the image); points await detection results before receiving a status. These edits are temporary. Copy the displayed `PARKING_SPOTS` snippet into `parking/predict.py` when you have chosen your fixed coordinates, then restart the GUI to load them. Reuse coordinates only with the same camera view and resolution.
+- **Train**: same options as `training/train.py`, which fine-tunes `models/parking_detector.pt` and saves weights to `runs/train/<run name>/weights/best.pt`. Output streams into the log, and *Stop* cancels the run.
+- **Test**: runs `training/test.py` against a dataset split and shows the mAP results in the log. Pick trained weights from the *Model weights* suggestions after a training run.
 - **Regions**: load a camera by ID, pick an image from the Predict tab, and draw its regions and spots. Save each one separately. The Predict tab has a *Camera* field, and when it's filled in, the result line shows the count and the spot status.
 
 Use `--port` to change the port. On WSL, open the URL in your Windows browser as usual. Use `--host 0.0.0.0` only on a trusted network, because the GUI can browse folders on this machine.
@@ -201,6 +203,46 @@ cd ml/
 python -m parking.predict --image path/to/garage_image.jpg
 
 
+```
+
+Prints the vehicle count, then each vehicle's class, confidence, and the bottom center `(x, y)` of its bounding box in pixels (the middle of the box's bottom edge, roughly where the vehicle meets the ground):
+
+```
+Vehicles detected: 2
+  car 0.91 bottom center (608, 537)
+  truck 0.78 bottom center (1520, 1180)
+```
+
+### Fixed parking spot coordinates
+
+Edit `PARKING_SPOTS` near the top of `parking/predict.py` to set your measured spot numbers and coordinates. The values below only demonstrate the format:
+
+```python
+PARKING_SPOTS: list[ParkingSpot] = [
+    ParkingSpot(spot_number=1, coordinate=(1000, 1900)),
+    ParkingSpot(spot_number=2, coordinate=(1800, 1900)),
+]
+```
+
+Coordinates are `(x, y)` pixels in the original image, measured from its top-left corner. Reuse them only for the same camera view and resolution. A spot is occupied when its point is inside any detected vehicle's bounding box (`x1 <= x < x2` and `y1 <= y < y2`), empty when it isn't, and unknown when the coordinate is outside the image. Missed detections or a neighboring vehicle's box can affect occupancy. The detections follow `--conf` and `--classes`, so `--classes 2` only counts cars.
+
+The command line prints each configured spot's status. Add `--visualize` to draw the spot points and numbers over the detection image (red for occupied, green for empty).
+
+```python
+import cv2
+from parking.predict import ParkingDetector, ParkingSpot, check_parking_spots
+
+detector = ParkingDetector()  # defaults to ml/models/parking_detector.pt
+detections = detector.get_detections("garage.jpg")
+height, width = cv2.imread("garage.jpg").shape[:2]
+image_size = (width, height)  # so points outside the image come back as None
+spot = ParkingSpot(spot_number=1, coordinate=(1000, 1900))
+print(spot.is_occupied(detections, image_size))  # True, False, or None for an out-of-image point
+print(check_parking_spots(detections, image_size))  # checks PARKING_SPOTS without rerunning YOLO
+
+# Alternatively, run inference and check all configured spots in one call:
+statuses = detector.get_spot_statuses("garage.jpg")
+# [{"spot_number": 1, "coordinate": (1000, 1900), "occupied": True}, ...]
 ```
 
 ### Python Code
@@ -248,7 +290,7 @@ Pass all your images in one command rather than running the script once per imag
 ### Examples
 
 ```bash
-# Count all vehicles
+# Count all vehicles and print their bottom centers
 python -m parking.predict --image garage.jpg
 
 # Detect only cars
@@ -306,14 +348,25 @@ Get detailed detection results for each vehicle.
 ```python
 detections = detector.get_detections("garage.jpg")
 for det in detections:
-    print(f"BBox: {det['bbox']}, Confidence: {det['confidence']:.2f}")
+    print(f"BBox: {det['bbox']}, Bottom center: {det['bottom_center']}, Confidence: {det['confidence']:.2f}")
 
 
 ```
 
 `image_path` can also be an image already in memory (a NumPy array as returned by `cv2.imread`/`cv2.imdecode`).
 
-Returns list of dicts with keys: `bbox`, `center`, `confidence`, `class_id`, `class_name`
+Returns list of dicts with keys: `bbox` (`[x1, y1, x2, y2]`), `bottom_center` (`(x, y)`, the middle of the bottom edge of `bbox`: `((x1 + x2) // 2, y2)`), `confidence`, `class_id`, `class_name`. All coordinates are pixels in the original image.
+
+#### `get_bottom_centers(image_path, min_confidence=0.5, classes=None)`
+
+Get just the bottom center `(x, y)` of each vehicle's bounding box, in pixels. This is roughly where the vehicle meets the ground, which is useful for checking which parking spot each vehicle is in.
+
+```python
+points = detector.get_bottom_centers("garage.jpg")
+print(points)  # e.g., [(608, 537), (1520, 1180)]
+
+
+```
 
 #### `visualize(image_path, output_path="output.jpg", min_confidence=0.5)`
 
@@ -336,6 +389,17 @@ from parking.predict import ParkingDetector, collect_images
 images = collect_images(["garage_images/"])  
 for result in detector.predict_many(images):
     print(f"{result.path}: {len(result.boxes)} vehicles")
+
+
+```
+
+To get the same detection dicts as `get_detections` (with `bottom_center`), pass each result to `to_detections`:
+
+```python
+from parking.predict import to_detections
+
+for result in detector.predict_many(images):
+    points = [det["bottom_center"] for det in to_detections(result)]
 
 
 ```
