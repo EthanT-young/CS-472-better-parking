@@ -1,6 +1,6 @@
 # Better Parking: Live Parking Availability for UNLV
 
-Finding a spot in a UNLV parking garage often means circling floor after floor. **Better Parking** uses cameras and a computer-vision model to see which stalls are taken, then shows open spots on a live map, so drivers know where to go before they arrive.
+Finding a spot in a UNLV parking garage often means circling floor after floor. **Better Parking** uses existing cameras (security cameras, webcams, or a Raspberry Pi) and a computer-vision model to see which stalls are taken, then shows open spots on a live map, so drivers know where to go before they arrive.
 
 This is our CS 472 (Software Product Design and Development) project at the University of Nevada, Las Vegas.
 
@@ -24,26 +24,54 @@ Live site: **https://cs-472-better-parking.vercel.app**
   <b>In the garage:</b> the Pi and camera mounted on a pillar during a test in a campus parking garage.
 </p>
 
+### Detection examples
+
+You draw each camera's layout once in the setup GUI: a region to watch and an outline for each stall. Every new picture from that camera is then checked against its layout. We blurred the license plates in these pictures.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/street-view-outline.webp" alt="Garage camera at street level: a green region around a row of parked cars, with a dashed outline drawn on the floor of each stall"></td>
+    <td width="50%"><img src="docs/images/street-view-detected.webp" alt="The same garage row after detection: each car has a labeled box, stalls with a car are shaded red, and the empty stall 5 is outlined in green"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Street view, layout:</b> the watched region and each stall's outline.</td>
+    <td align="center"><b>Street view, detected:</b> YOLO boxes each car. Stalls with a car turn red, and the empty stall stays green.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/elevated-outline.webp" alt="Parking lot seen from above: two aisles of parked cars, each with a region and dashed stall outlines"></td>
+    <td width="50%"><img src="docs/images/elevated-detected.webp" alt="The same lot after classification: each stall is labeled with its number and a confidence, occupied stalls in red and open stalls in green"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Elevated, layout:</b> two aisles, each with its own region and stall outlines.</td>
+    <td align="center"><b>Elevated, detected:</b> the classifier checks each stall on its own and shows how sure it is.</td>
+  </tr>
+</table>
+
 ## Features
 
 - **Live garage map.** Floor plans of the Cottage Grove and Tropicana garages with every stall colored by status (open or taken) and marked by type (student, staff, ADA, EV, motorcycle, and more).
 - **Per-floor view.** Pick a garage and a level to see how many spots are open on each floor.
-- **Permit filter.** Switch between Student and Staff views to see only the stalls you can park in.
+- **Permit filter.** Pick Student or Staff to see only the stalls you can park in, or All to see every stall.
 - **Automatic detection.** Cameras photograph the stalls, and a YOLO vehicle detector decides which ones hold a car.
-- **Stable updates.** A stall must stay occupied for a few seconds before it counts as taken, so a car driving past does not flip it.
+- **Stable updates.** With detection on the camera device (option C below), a stall only counts as taken if it shows a car in two pictures taken 4 seconds apart, so a car driving past doesn't flip it.
 
 ## How it works
 
 ```
- Raspberry Pi + camera ──frames──▶ ML service (YOLO) ──occupied / free──▶ FastAPI backend
-                                                                              │
-                                                                              ▼
-                     Web app (Next.js) ◀──────── live stall data ──────── Supabase (Postgres)
+                        A. backend requests a picture (main design)
+ Camera           ◀──────────────────────────────────────  FastAPI backend ◀──▶ ML service
+ (security cam,   ── B. camera uploads a picture ────────▶       │            (detector or classifier)
+  webcam, Pi...)  ── C. camera device runs the detector ─▶       │
+                                                                  ▼
+                          Web app (Next.js) ◀── live stall data ── Supabase (Postgres)
 ```
 
-1. A **Raspberry Pi 5** with a camera captures frames of a row of parking stalls.
-2. The **ML service** runs a YOLO detector on each frame. A per-camera layout file outlines each stall, and the service checks which outlines contain a vehicle.
-3. The **FastAPI backend** receives the results, checks that the camera is allowed to report on those stalls, and writes them to the database.
+1. A **camera** watches a row of parking stalls. It can be any camera that produces still pictures: a security camera, a webcam, or, in our demo, a **Raspberry Pi 5** with a camera module. Pictures can reach the system in one of three ways:
+   - **A. Backend requests a picture (main design, planned).** The backend asks each camera for a picture when it needs a fresh reading, so it controls how often each camera is checked. This works with cameras that can't run code themselves, like most security cameras.
+   - **B. Camera uploads pictures.** The camera device takes a picture on a timer and sends it to the backend. On a Raspberry Pi, this is `pi/upload_snapshots.py`.
+   - **C. Detection on the camera device.** A device with enough computing power runs YOLO itself and sends only the stall results, so pictures never leave the device. On a Raspberry Pi, this is `pi/detect_local.py`.
+2. For options A and B, the backend hands the picture to the **ML service**. Each camera has a layout file that outlines its stalls. For a front-facing camera, the service runs a YOLO detector and checks which outlines have a car in them. For an elevated camera, a classifier looks at each stall on its own.
+3. The **FastAPI backend** writes the results to the database. With option C, it only accepts results for the stalls that camera is allowed to report on. Option B doesn't check this yet.
 4. **Supabase** stores the sites, garages, floors, and all ~4,400 parking spaces with their current status.
 5. The **Next.js web app** reads Supabase and draws each garage floor with live stall colors.
 
@@ -55,8 +83,16 @@ For the class demo, UNLV Parking & Transportation did not allow recording inside
 |---|---|---|
 | [`webapp/`](webapp/) | The public website: garage list, floor maps, permit filter | Next.js, React, TypeScript, Tailwind CSS, Leaflet |
 | [`api/`](api/) | Backend REST API: reads garages and spaces, accepts updates from cameras | Python, FastAPI, Supabase |
-| [`ml/`](ml/) | Vehicle detector, inference service, setup GUI for drawing stall outlines, and training scripts | Python, PyTorch, Ultralytics YOLO, OpenCV |
+| [`ml/`](ml/) | Vehicle detector, stall classifier, inference service, setup GUI for drawing stall outlines (it also defaults to port 8000, so pass `--port` when the backend is running), and training scripts | Python, PyTorch, Ultralytics YOLO, OpenCV |
 | [`pi/`](pi/) | Scripts that run on the Raspberry Pi: camera capture, uploads, live video view | Python, picamera2, systemd |
+| [`docs/`](docs/) | Images used in this README | |
+
+`ml/scripts/` also has scripts for quick demos that skip the backend and database:
+
+- `pi_upload_to_server.py` sends pictures straight to the ML service and prints the vehicle count. `deploy_live.sh` checks that the service is up, then starts it.
+- `pi_local_count.py` runs the detector on the device and prints the count, so no pictures leave the device.
+- `resource_monitor.py` graphs CPU, memory, GPU, and (on a Pi 5) power use while the model runs.
+- `launch_gui.py` opens one window where you can set up and start any of these without the command line.
 
 Each folder has its own README with setup steps.
 
@@ -70,6 +106,9 @@ You need Python 3.12, Node.js 20+, and a Supabase project.
 cd ml
 pip install -r requirements.txt
 python scripts/updateModel.py      # downloads the detector weights
+# only needed for elevated cameras:
+curl -L -o models/elevated_spot_cls.pt \
+  https://github.com/EthanT-young/CS-472-better-parking/releases/download/elevated-finetuned/elevated_spot_cls.pt
 python -m parking.serve            # http://127.0.0.1:8001
 ```
 
