@@ -87,7 +87,12 @@ For the class demo, UNLV Parking & Transportation did not allow recording inside
 | [`pi/`](pi/) | Scripts that run on the Raspberry Pi: camera capture, uploads, live video view | Python, picamera2, systemd |
 | [`docs/`](docs/) | Images used in this README | |
 
-`deploy_live.sh` and `ml/pi_*.py` are quick preview scripts for demos. They send pictures straight to the ML service and print vehicle counts, without going through the backend or database.
+`ml/scripts/` also has quick preview scripts for demos. They print vehicle counts without going through the backend or database:
+
+- `pi_upload_to_server.py` sends pictures straight to the ML service, and `deploy_live.sh` starts it after checking that the service is up.
+- `pi_local_count.py` runs the detector on the device itself, so no pictures leave it.
+- `resource_monitor.py` shows live CPU, memory, GPU, and (on a Pi 5) power use while the model runs.
+- `launch_gui.py` opens one window for setting up and starting all of the above, with no command line needed.
 
 Each folder has its own README with setup steps.
 
