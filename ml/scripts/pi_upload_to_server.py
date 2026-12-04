@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pi -> backend inference client.
+Pi -> backend inference client. Lives in ml/scripts/.
 
 Grabs a frame from the local camera every --interval seconds, JPEG-encodes it,
 and POSTs it to serve.py's /predict endpoint. The server does the inference,
