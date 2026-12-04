@@ -24,6 +24,29 @@ Live site: **https://cs-472-better-parking.vercel.app**
   <b>In the garage:</b> the Pi and camera mounted on a pillar during a test in a campus parking garage.
 </p>
 
+### Detection examples
+
+Each camera gets a layout drawn once in the setup GUI: a region to watch and an outline for every stall. After that, each new picture is checked against the layout. License plates in the street-view pictures are blurred.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/street-view-outline.webp" alt="Garage camera at street level: a green region around a row of parked cars, with a dashed outline drawn on the floor of each stall"></td>
+    <td width="50%"><img src="docs/images/street-view-detected.webp" alt="The same garage row after detection: each car has a labeled box, stalls with a car are shaded red, and the empty stall 5 is outlined in green"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Street view, layout:</b> the watched region and each stall's outline.</td>
+    <td align="center"><b>Street view, detected:</b> YOLO boxes each car. Stalls with a car turn red, and the empty stall stays green.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/elevated-outline.webp" alt="Parking lot seen from above: two aisles of parked cars, each with a region and dashed stall outlines"></td>
+    <td width="50%"><img src="docs/images/elevated-detected.webp" alt="The same lot after classification: each stall is labeled with its number and a confidence, occupied stalls in red and open stalls in green"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Elevated, layout:</b> two aisles, each with its own region and stall outlines.</td>
+    <td align="center"><b>Elevated, detected:</b> the classifier checks each stall on its own and shows how sure it is.</td>
+  </tr>
+</table>
+
 ## Features
 
 - **Live garage map.** Floor plans of the Cottage Grove and Tropicana garages with every stall colored by status (open or taken) and marked by type (student, staff, ADA, EV, motorcycle, and more).
