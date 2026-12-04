@@ -26,7 +26,7 @@ Live site: **https://cs-472-better-parking.vercel.app**
 
 ### Detection examples
 
-Each camera gets a layout drawn once in the setup GUI: a region to watch and an outline for every stall. After that, each new picture is checked against the layout. License plates are blurred in all of these pictures.
+You draw each camera's layout once in the setup GUI: a region to watch and an outline for each stall. Every new picture from that camera is then checked against its layout. We blurred the license plates in these pictures.
 
 <table>
   <tr>
@@ -71,7 +71,7 @@ Each camera gets a layout drawn once in the setup GUI: a region to watch and an 
    - **B. Camera uploads pictures.** The camera device takes a picture on a timer and sends it to the backend. On a Raspberry Pi, this is `pi/upload_snapshots.py`.
    - **C. Detection on the camera device.** A device with enough computing power runs YOLO itself and sends only the stall results, so pictures never leave the device. On a Raspberry Pi, this is `pi/detect_local.py`.
 2. For options A and B, the backend hands the picture to the **ML service**. Each camera has a layout file that outlines its stalls. For a front-facing camera, the service runs a YOLO detector and checks which outlines have a car in them. For an elevated camera, a classifier looks at each stall on its own.
-3. The **FastAPI backend** writes the results to the database. Results sent by the device (option C) are only accepted for the stalls that camera is allowed to report on. Option B doesn't have that check yet.
+3. The **FastAPI backend** writes the results to the database. With option C, it only accepts results for the stalls that camera is allowed to report on. Option B doesn't check this yet.
 4. **Supabase** stores the sites, garages, floors, and all ~4,400 parking spaces with their current status.
 5. The **Next.js web app** reads Supabase and draws each garage floor with live stall colors.
 
@@ -83,16 +83,16 @@ For the class demo, UNLV Parking & Transportation did not allow recording inside
 |---|---|---|
 | [`webapp/`](webapp/) | The public website: garage list, floor maps, permit filter | Next.js, React, TypeScript, Tailwind CSS, Leaflet |
 | [`api/`](api/) | Backend REST API: reads garages and spaces, accepts updates from cameras | Python, FastAPI, Supabase |
-| [`ml/`](ml/) | Vehicle detector, stall classifier, inference service, setup GUI for drawing stall outlines (port 8000 by default, so give it `--port` if the backend is running), and training scripts | Python, PyTorch, Ultralytics YOLO, OpenCV |
+| [`ml/`](ml/) | Vehicle detector, stall classifier, inference service, setup GUI for drawing stall outlines (it also defaults to port 8000, so pass `--port` when the backend is running), and training scripts | Python, PyTorch, Ultralytics YOLO, OpenCV |
 | [`pi/`](pi/) | Scripts that run on the Raspberry Pi: camera capture, uploads, live video view | Python, picamera2, systemd |
 | [`docs/`](docs/) | Images used in this README | |
 
-`ml/scripts/` also has quick preview scripts for demos. They print vehicle counts without going through the backend or database:
+`ml/scripts/` also has scripts for quick demos that skip the backend and database:
 
-- `pi_upload_to_server.py` sends pictures straight to the ML service, and `deploy_live.sh` starts it after checking that the service is up.
-- `pi_local_count.py` runs the detector on the device itself, so no pictures leave it.
-- `resource_monitor.py` shows live CPU, memory, GPU, and (on a Pi 5) power use while the model runs.
-- `launch_gui.py` opens one window for setting up and starting all of the above, with no command line needed.
+- `pi_upload_to_server.py` sends pictures straight to the ML service and prints the vehicle count. `deploy_live.sh` checks that the service is up, then starts it.
+- `pi_local_count.py` runs the detector on the device and prints the count, so no pictures leave the device.
+- `resource_monitor.py` graphs CPU, memory, GPU, and (on a Pi 5) power use while the model runs.
+- `launch_gui.py` opens one window where you can set up and start any of these without the command line.
 
 Each folder has its own README with setup steps.
 
