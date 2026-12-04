@@ -11,6 +11,9 @@ this is the privacy-preserving path.
     python3 pi_local_count.py --save out.jpg      # write annotated frame
     python3 pi_local_count.py --source rtsp://... # use an IP camera instead
 
+Lives in ml/scripts/. Requires the CS-472-better-parking repo on the Pi,
+ultralytics, opencv-python. Weights are read from ml/models/parking_detector.pt
+or pass --model.
 """
 
 import argparse
@@ -18,16 +21,16 @@ import sys
 import time
 from pathlib import Path
 
-REPO_ML_DIR = Path(__file__).resolve().parent
-if (REPO_ML_DIR / "parking").is_dir():
-    sys.path.insert(0, str(REPO_ML_DIR))
+ML_DIR = Path(__file__).resolve().parents[1]
+if (ML_DIR / "parking").is_dir():
+    sys.path.insert(0, str(ML_DIR))
 
 import cv2  # noqa: E402
 from ultralytics import YOLO  # noqa: E402
 
 # Same class IDs the rest of the project uses for COCO: car, motorcycle, bus, truck.
 VEHICLE_CLASSES = [2, 3, 5, 7]
-DEFAULT_MODEL = REPO_ML_DIR / "models" / "parking_detector.pt"
+DEFAULT_MODEL = ML_DIR / "models" / "parking_detector.pt"
 DEFAULT_SOURCE = 0  # /dev/video0; use an int index or an RTSP/HTTP URL string
 
 

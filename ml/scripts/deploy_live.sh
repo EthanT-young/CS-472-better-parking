@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quick "deploy a live view" wrapper.
+# Quick "deploy a live view" wrapper. Lives in ml/scripts/ next to pi_upload_to_server.py.
 # Starts the Pi upload client in the foreground against the given backend.
 #
 #   ./deploy_live.sh                                   # localhost:8001, 15s
