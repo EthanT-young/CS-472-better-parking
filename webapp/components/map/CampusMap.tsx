@@ -81,12 +81,14 @@ export default function CampusMap({
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
 
+      {/* No `title` on the markers: Leaflet sets it once, before data loads, and never
+          updates it, so it kept saying "0 open for you, No data" (WCAG 4.1.2). The pin's
+          own text already gives its count, name, status and selected state. */}
       {pins.map((pin) => (
         <Marker
           key={pin.garage.id}
           position={pin.garage.location}
           icon={pinIcon(pin, pin.garage.id === selectedGarageId)}
-          title={`${pin.garage.name}: ${pin.open} open for you, ${pin.availability.label}`}
           eventHandlers={{ click: () => onSelectGarage(pin.garage.id) }}
         />
       ))}

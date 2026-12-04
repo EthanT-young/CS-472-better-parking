@@ -169,6 +169,7 @@ export default function ParkingApp() {
             carsInGarage={carsInGarage}
             carsLastMinute={live.carsLastMinute(garage)}
             updatedAt={live.updatedAt}
+            paused={live.paused}
           />
           {alternative && alternative.open > 0 && (
             <Fallback option={alternative} onSelect={selectGarage} />

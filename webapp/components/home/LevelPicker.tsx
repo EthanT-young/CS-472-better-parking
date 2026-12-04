@@ -52,7 +52,7 @@ export default function LevelPicker({
               <span className="text-xs font-semibold">
                 {level.name.replace("Level ", "L")}
                 {best && (
-                  <span className="ml-1 rounded bg-emerald-700 px-1 py-px text-[10px] font-bold uppercase text-white">
+                  <span className="ml-1 rounded bg-emerald-700 px-1 py-px text-xs font-bold uppercase text-white">
                     Most open
                   </span>
                 )}

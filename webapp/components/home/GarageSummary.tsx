@@ -12,6 +12,7 @@ type GarageSummaryProps = {
   carsInGarage: number;
   carsLastMinute: number | null;
   updatedAt: number | null;
+  paused: boolean;
 };
 
 function fillRateText(cars: number | null) {
@@ -28,6 +29,7 @@ export default function GarageSummary({
   carsInGarage,
   carsLastMinute,
   updatedAt,
+  paused,
 }: GarageSummaryProps) {
   const status = availability(open, total);
   const full = percentFull(open, total);
@@ -43,7 +45,7 @@ export default function GarageSummary({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-slate-950">{garage.name}</h2>
-        <UpdatedIndicator updatedAt={updatedAt} />
+        <UpdatedIndicator updatedAt={updatedAt} paused={paused} />
       </div>
 
       {/* Wraps the status and "% full" below the count when large text needs the room. */}

@@ -56,7 +56,7 @@ export default function GarageCards({
               </span>
 
               <span
-                className={`mt-2 inline-block self-start rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClasses[status.tone]}`}
+                className={`mt-2 inline-block self-start rounded-full px-2 py-0.5 text-xs font-bold ${pillClasses[status.tone]}`}
               >
                 {status.label}
               </span>
