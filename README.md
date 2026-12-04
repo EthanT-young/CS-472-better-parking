@@ -26,7 +26,7 @@ Live site: **https://cs-472-better-parking.vercel.app**
 
 ### Detection examples
 
-Each camera gets a layout drawn once in the setup GUI: a region to watch and an outline for every stall. After that, each new picture is checked against the layout. License plates in the street-view pictures are blurred.
+Each camera gets a layout drawn once in the setup GUI: a region to watch and an outline for every stall. After that, each new picture is checked against the layout. License plates are blurred in all of these pictures.
 
 <table>
   <tr>
